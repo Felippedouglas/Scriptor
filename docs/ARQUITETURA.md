@@ -4,7 +4,7 @@ Data: 19/12/2026
 Objetivo: transformar o Scriptor atual (app dentro do Muse) em plataforma
 independente para usuários externos, com backup/sincronização no Google Drive
 de cada usuário, código em repositório no GitHub, documentação e releases
-baixáveis para site, Android, iOS, Windows, Linux e macOS.
+baixáveis para site, Android, Windows, Linux e macOS.
 
 ## Decisão de tecnologia (recomendada)
 
@@ -18,13 +18,13 @@ atuais (que já são web):
   offline depois da primeira visita).
 - **Windows, Linux e macOS:** Tauri (casca nativa leve sobre o núcleo web),
   gerando instaladores .msi/.exe, .AppImage/.deb e .dmg.
-- **Android e iOS:** Capacitor (casca nativa sobre o núcleo web),
-  gerando .apk/.aab e o projeto iOS para a App Store.
+- **Android:** Capacitor (casca nativa sobre o núcleo web), gerando
+  .apk instalável direto (e .aab, se um dia for para a Google Play).
 - **Dados locais:** banco local no aparelho (SQLite nas cascas nativas,
   IndexedDB no site), salvamento automático igual ao atual. O app funciona
   100% offline; o Drive é backup/sincronização, não requisito.
 
-Alternativa considerada: Flutter (Dart) também cobre as seis plataformas,
+Alternativa considerada: Flutter (Dart) também cobre essas plataformas,
 mas exigiria reescrever editor rico e exportações DOCX/EPUB/PDF do zero.
 TypeScript reaproveita o que já existe e foi aprovado.
 
@@ -41,7 +41,7 @@ TypeScript reaproveita o que já existe e foi aprovado.
   sincronização, mantém as duas versões e pede decisão — nunca sobrescreve
   em silêncio.
 - Requer um projeto no Google Cloud (gratuito) em nome do Scriptor, com
-  clientes OAuth para web, Android, iOS e desktop. Para sair do modo de
+  clientes OAuth para web, Android e desktop. Para sair do modo de
   teste e atender qualquer usuário, o Google pede verificação do app
   (tela de consentimento, política de privacidade, vídeo de demonstração).
 
@@ -51,14 +51,20 @@ TypeScript reaproveita o que já existe e foi aprovado.
 - Documentação: README (o que é, capturas, downloads), guia do usuário,
   guia de desenvolvimento (como rodar e compilar), política de privacidade,
   licença e registro de mudanças (CHANGELOG).
-- Releases automáticas via GitHub Actions: a cada versão marcada (tag),
-  compila e publica na página de Releases os instaladores de Windows,
-  Linux, macOS e Android, além do site. O usuário final baixa direto da
-  release, sem compilar nada.
-- iOS: a Apple não permite baixar e instalar fora da App Store; a release
-  gera o projeto/arquivo para envio à loja. Publicar na App Store exige
-  conta Apple Developer (US$ 99/ano). Google Play exige conta única
-  (US$ 25) — mas o .apk também pode ser baixado direto da release.
+- Releases automáticas via GitHub Actions
+  (`.github/workflows/release.yml`): a cada atualização na branch `main`
+  que toque no aplicativo (e também manualmente, via workflow_dispatch),
+  compila e cria/atualiza a release `v0.1.0` com o ZIP da versão web,
+  os instaladores de Windows (NSIS), Linux (AppImage e .deb) e macOS
+  (.dmg) via Tauri, e o APK de Android via Capacitor. O usuário final
+  baixa direto da release, sem compilar nada.
+- A versão web também é publicada no GitHub Pages
+  (`.github/workflows/pages.yml`, base `/Scriptor/`), instalável pelo
+  navegador como PWA.
+- O APK da release é o build de depuração (assembleDebug), assinado com
+  a chave de debug: instalável direto, fora da loja. Publicar na Google
+  Play exige conta única (US$ 25) e chave de assinatura própria — pode
+  ficar para depois.
 - Assinatura de código: sem certificado, Windows e macOS mostram aviso de
   "editor desconhecido" na primeira instalação. Certificados são pagos e
   podem entrar depois; as primeiras releases podem sair sem assinatura,
@@ -72,7 +78,7 @@ TypeScript reaproveita o que já existe e foi aprovado.
 3. Dados locais + importação do backup JSON atual (migração do Muse).
 4. Exportações e importações de manuscrito.
 5. Google Drive: login, backup, sincronização e conflitos.
-6. Cascas nativas: desktop (Tauri) e mobile (Capacitor).
+6. Cascas nativas: desktop (Tauri) e Android (Capacitor).
 7. CI de releases no GitHub Actions + documentação completa.
 8. Testes em cada plataforma e primeira release pública (v0.1.0).
 

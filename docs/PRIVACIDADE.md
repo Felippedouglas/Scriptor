@@ -8,9 +8,11 @@ O Scriptor guarda os livros, fichas, linha do tempo, capas e versões de
 backup localmente, no aparelho do usuário. Nenhum texto é enviado para
 servidores do Scriptor.
 
-## Google Drive (opcional)
+## Google Drive (opcional, em desenvolvimento)
 
-Ao conectar o Google Drive, o Scriptor usa a permissão mínima
+O backup no Google Drive ainda não está disponível nesta versão.
+Quando estiver, ao conectar o Google Drive o Scriptor usará a
+permissão mínima
 (`drive.file`): acessa somente os arquivos de backup que ele mesmo criou
 na pasta "Scriptor" do Drive do usuário. O conteúdo dos livros não é lido
 por terceiros nem usado para publicidade. A conexão pode ser revogada a

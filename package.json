@@ -1,1 +1,26 @@
-{"description":"Scriptor — Estúdio de Escrita: aplicativo para escrever livros, com estrutura, editor, fichas, linha do tempo, backup automático e exportação.","engines":{"node":">=20"},"name":"scriptor","private":true,"scripts":{"build":"npm run build --workspaces --if-present","dev":"npm run dev --workspace=@scriptor/web","test":"npm run test --workspaces --if-present"},"version":"0.1.0","workspaces":["packages/*","apps/*"]}
+{
+  "description": "Scriptor — Estúdio de Escrita: aplicativo para escrever livros, com estrutura, editor, fichas, linha do tempo, backup automático e exportação.",
+  "engines": {
+    "node": ">=24"
+  },
+  "name": "scriptor",
+  "private": true,
+  "scripts": {
+    "build": "npm run build --workspace=@scriptor/web",
+    "dev": "npm run dev --workspace=@scriptor/web",
+    "test": "npm run test --workspaces --if-present",
+    "build:web": "npm run build --workspace=@scriptor/web",
+    "tauri": "npm run tauri --workspace=@scriptor/desktop",
+    "cap:sync": "npm run sync --workspace=@scriptor/mobile",
+    "icons:android": "node scripts/generate-android-icons.mjs",
+    "icons:desktop": "npm run tauri --workspace=@scriptor/desktop -- icon ../web/public/icons/icon.svg"
+  },
+  "version": "0.1.0",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "devDependencies": {
+    "sharp": "^0.35.6"
+  }
+}

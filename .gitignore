@@ -1,13 +1,25 @@
 node_modules/
 dist/
-build/
 coverage/
 .env
 .env.*
 !.env.example
 *.log
 .DS_Store
-# Tauri / Capacitor
-src-tauri/target/
-android/app/build/
-ios/App/Pods/
+
+# Tauri (apps/desktop)
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+
+# Capacitor / Android (apps/mobile)
+# O projeto android/ é versionado; só as saídas de build ficam de fora.
+# (apps/mobile/android/.gitignore, gerado pelo Capacitor, cobre o resto:
+# assets web copiados, capacitor.config.json gerado, local.properties.)
+*.apk
+*.aab
+
+# Ícones gerados a partir do SVG (npm run icons:desktop / icons:android)
+apps/desktop/src-tauri/icons/
+apps/mobile/android/app/src/main/res/mipmap-*/ic_launcher*.png
+apps/mobile/android/app/src/main/res/drawable*/splash.png
+apps/mobile/android/gradle/wrapper/gradle-wrapper.jar

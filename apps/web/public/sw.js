@@ -3,7 +3,7 @@ const CACHE = 'scriptor-v1';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(['/', '/manifest.webmanifest', '/icons/icon.svg'])),
+    caches.open(CACHE).then((cache) => cache.addAll(['./', './manifest.webmanifest', './icons/icon.svg'])),
   );
   self.skipWaiting();
 });
