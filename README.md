@@ -36,6 +36,22 @@ O código-fonte fica neste repositório, em uma base única TypeScript/React:
 (Capacitor — Android e iOS). Arquitetura e decisões em
 [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
 
+Requer Node.js 20 ou mais recente. Na raiz do repositório:
+
+```sh
+npm install     # instala as dependências dos workspaces
+npm run dev     # sobe o site/PWA em modo de desenvolvimento (Vite)
+npm test        # testes automatizados do núcleo (Vitest)
+npm run build   # build de produção do site em apps/web/dist
+```
+
+Estado atual: núcleo web/PWA funcional (biblioteca, estrutura, editor,
+fichas, linha do tempo, ferramentas, versões, backup JSON, exportação
+TXT/Markdown, temas e uso offline), com dados salvos localmente no
+navegador. Google Drive, cascas nativas (Tauri/Capacitor) e exportação
+PDF/EPUB/DOCX são as próximas etapas, com pontos de extensão anotados
+no código.
+
 ## Licença
 
 Todos os direitos reservados, até a definição de uma licença pública.

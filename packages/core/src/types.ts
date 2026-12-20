@@ -1,0 +1,118 @@
+export type Theme = 'dark' | 'light';
+export type NodeType = 'part' | 'chapter' | 'scene';
+export type SceneStatus = 'rascunho' | 'revisao' | 'final';
+export type CardType = 'personagem' | 'local' | 'nota';
+export type IndentSize = 'nenhum' | 'pequeno' | 'medio' | 'grande';
+
+export interface BookSettings {
+  font: string;
+  fontSize: number;
+  indent: IndentSize;
+}
+
+export interface BookNode {
+  id: string;
+  parentId: string | null;
+  type: NodeType;
+  title: string;
+  /** HTML do texto da cena (vazio em partes/capítulos). */
+  content: string;
+  status: SceneStatus;
+  order: number;
+}
+
+export interface Card {
+  id: string;
+  type: CardType;
+  title: string;
+  body: string;
+  linkedSceneIds: string[];
+  updatedAt: string;
+}
+
+export interface TimelineEvent {
+  id: string;
+  date: string;
+  title: string;
+  description: string;
+}
+
+export type TrashKind = 'estrutura' | 'ficha' | 'evento';
+
+export interface TrashItem {
+  id: string;
+  kind: TrashKind;
+  label: string;
+  deletedAt: string;
+  /** Nós removidos (com descendentes), ficha ou evento, para restauração. */
+  payload: BookNode[] | Card | TimelineEvent;
+}
+
+export interface VersionSnapshot {
+  id: string;
+  label: string;
+  createdAt: string;
+  /** Cópia do projeto sem a lista de versões. */
+  data: Omit<Project, 'versions'>;
+}
+
+export interface Project {
+  id: string;
+  title: string;
+  author: string;
+  subtitle: string;
+  coverDataUrl: string | null;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+  settings: BookSettings;
+  nodes: BookNode[];
+  cards: Card[];
+  events: TimelineEvent[];
+  trash: TrashItem[];
+  versions: VersionSnapshot[];
+}
+
+export interface AppState {
+  version: 1;
+  theme: Theme;
+  projects: Project[];
+}
+
+export const BOOK_FONTS = ['Georgia', 'Garamond', 'Times New Roman', 'Arial', 'Verdana'];
+
+export function uid(): string {
+  return Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+}
+
+export function nowIso(): string {
+  return new Date().toISOString();
+}
+
+export function createProject(title: string, author = ''): Project {
+  const now = nowIso();
+  const chapterId = uid();
+  return {
+    id: uid(),
+    title: title.trim() || 'Sem título',
+    author: author.trim(),
+    subtitle: '',
+    coverDataUrl: null,
+    createdAt: now,
+    updatedAt: now,
+    deletedAt: null,
+    settings: { font: 'Georgia', fontSize: 18, indent: 'medio' },
+    nodes: [
+      { id: chapterId, parentId: null, type: 'chapter', title: 'Capítulo 1', content: '', status: 'rascunho', order: 0 },
+      { id: uid(), parentId: chapterId, type: 'scene', title: 'Cena 1', content: '<p></p>', status: 'rascunho', order: 0 },
+    ],
+    cards: [],
+    events: [],
+    trash: [],
+    versions: [],
+  };
+}
+
+export function emptyState(): AppState {
+  return { version: 1, theme: 'dark', projects: [] };
+}
