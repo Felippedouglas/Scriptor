@@ -1836,9 +1836,14 @@ function Workspace(props: WorkspaceProps) {
             </button>
           ))}
         </nav>
-        <button className="icon-btn pc-only"
-          aria-label={props.tab === 'fichas' || props.tab === 'ferramentas' ? 'Voltar ao editor com o painel de estrutura' : 'Mostrar ou ocultar painel'}
-          data-tooltip={props.tab === 'fichas' || props.tab === 'ferramentas' ? 'Editor' : 'Painel'}
+        <button className={`icon-btn pc-only panel-toggle${panelOpen && props.tab !== 'fichas' && props.tab !== 'ferramentas' ? ' active' : ''}`}
+          aria-pressed={props.tab === 'fichas' || props.tab === 'ferramentas' ? undefined : panelOpen}
+          aria-label={props.tab === 'fichas' || props.tab === 'ferramentas'
+            ? 'Voltar ao editor com o painel de estrutura'
+            : panelOpen ? 'Ocultar painel de estrutura' : 'Mostrar painel de estrutura'}
+          data-tooltip={props.tab === 'fichas' || props.tab === 'ferramentas'
+            ? 'Editor'
+            : panelOpen ? 'Ocultar painel' : 'Mostrar painel'}
           onClick={() => {
             // Em Fichas/Ferramentas o painel lateral não existe na tela;
             // o botão volta ao editor com a estrutura aberta, em vez de

@@ -61,6 +61,24 @@ describe('navegação do PC e janela (0.6.4)', () => {
     expect(css).toContain('.workspace.panel-closed[data-tab="ferramentas"] .workspace-body');
   });
 
+  it('painel fechado some de verdade (sem quebrar a grade de 3 colunas)', () => {
+    // A regra display:block !important de 760px impedia esconder a
+    // Estrutura: ela ocupava a coluna flexível e Ferramentas quebrava
+    // para baixo. O estado fechado precisa de !important próprio.
+    expect(css).toContain('.workspace.panel-closed .side-panel { display: none !important; }');
+    expect(css).toContain('grid-template-columns: 260px 1fr 320px');
+    expect(css).toContain('grid-template-columns: 300px 1fr 360px');
+    expect(css).toContain('.workspace.panel-closed .workspace-body { grid-template-columns: 1fr 320px; }');
+  });
+
+  it('botão Painel mostra se está aberto ou fechado', () => {
+    expect(app).toContain('panel-toggle');
+    expect(app).toContain('aria-pressed=');
+    expect(app).toContain("'Ocultar painel de estrutura'");
+    expect(app).toContain("'Mostrar painel de estrutura'");
+    expect(css).toContain('.panel-toggle.active');
+  });
+
   it('desktop abre maximizado e na versão atual', () => {
     expect(tauriConf.app.windows[0].maximized).toBe(true);
     expect(tauriConf.version).toBe('0.6.4');

@@ -898,3 +898,17 @@ img { max-width: 100%; }
     grid-template-columns: 1fr;
   }
 }
+
+/* Painel de estrutura no PC (0.6.4): a regra antiga
+   `.side-panel { display: block !important }` (min-width:760px)
+   impedia esconder o painel; com a grade de 2 colunas do estado
+   fechado, Estrutura ocupava a coluna flexível, o editor caía na
+   coluna estreita e Ferramentas quebrava para a linha de baixo. */
+@media (min-width: 900px) {
+  .workspace.panel-closed .side-panel { display: none !important; }
+  .workspace-body > * { min-width: 0; }
+  .panel-toggle.active {
+    color: var(--accent); border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+}
