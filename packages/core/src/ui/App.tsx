@@ -1315,18 +1315,15 @@ function Workspace(props: WorkspaceProps) {
     );
     return (
       <div className="content-page">
-        {(props.toolView === 'fichas' || props.cardFilter) && (
-          <div className="back-row">
+        <div className="back-row">
+          {(props.toolView === 'fichas' || props.cardFilter) && (
             <button className="icon-btn" aria-label={props.cardFilter ? 'Voltar a todas as fichas' : 'Voltar a Ferramentas'}
               data-tooltip="Voltar"
               onClick={() => (props.cardFilter ? props.setCardFilter(null) : props.setToolView('indice'))}>
               <ArrowLeft size={19} strokeWidth={2} aria-hidden="true" />
             </button>
-            <span className="muted small">{props.cardFilter ? 'Todas as fichas' : 'Ferramentas'}</span>
-          </div>
-        )}
-        <div className="panel-head">
-          <h2 style={{ fontSize: 24 }}>Fichas{props.cardFilter ? ` · ${CARD_LABELS[props.cardFilter].plural}` : ''}</h2>
+          )}
+          <h2 style={{ fontSize: 22, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Fichas{props.cardFilter ? ` · ${CARD_LABELS[props.cardFilter].plural}` : ''}</h2>
           <button className="btn primary" onClick={() => cardForm(undefined, props.cardFilter ?? undefined)}><Plus size={16} strokeWidth={2} aria-hidden="true" /> Nova ficha</button>
         </div>
         <div className="search-row">
@@ -1476,7 +1473,7 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
 
   const back = (title: string) => (
     <div className="back-row">
-      <button className="icon-btn" aria-label="Voltar a Ferramentas" onClick={() => props.setToolView('indice')}><ArrowLeft size={19} strokeWidth={2} aria-hidden="true" /></button>
+      <button className="icon-btn" aria-label="Voltar a Ferramentas" data-tooltip="Voltar" onClick={() => props.setToolView('indice')}><ArrowLeft size={19} strokeWidth={2} aria-hidden="true" /></button>
       <h2 style={{ fontSize: 22 }}>{title}</h2>
     </div>
   );
@@ -1790,7 +1787,7 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
     return (
       <div className="content-page">
         <div className="back-row">
-          <button className="icon-btn" aria-label="Voltar a Ferramentas" onClick={() => props.setToolView('indice')}><ArrowLeft size={19} strokeWidth={2} aria-hidden="true" /></button>
+          <button className="icon-btn" aria-label="Voltar a Ferramentas" data-tooltip="Voltar" onClick={() => props.setToolView('indice')}><ArrowLeft size={19} strokeWidth={2} aria-hidden="true" /></button>
           <h2 style={{ fontSize: 22, flex: 1 }}>Lixeira</h2>
           <button className="btn danger" disabled={p.trash.length === 0}
             onClick={() =>
