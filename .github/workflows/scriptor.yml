@@ -8,7 +8,7 @@ name: Scriptor CI, Release e Pages
 permissions:
   contents: read
 concurrency:
-  group: release-v0.1.0
+  group: release-v0.2.0
   cancel-in-progress: false
 jobs:
   web:
@@ -140,7 +140,7 @@ jobs:
         if-no-files-found: error
     if: github.event_name != 'pull_request'
   publish:
-    name: Publicar release v0.1.0
+    name: Publicar release v0.2.0
     needs:
     - web
     - desktop
@@ -157,8 +157,8 @@ jobs:
       run: ls -la release-assets
     - uses: softprops/action-gh-release@v2
       with:
-        tag_name: v0.1.0
-        name: Scriptor v0.1.0
+        tag_name: v0.2.0
+        name: Scriptor v0.2.0
         fail_on_unmatched_files: true
         files: release-assets/*
         body: "**Scriptor — Estúdio de Escrita**: aplicativo para escrever\nlivros,\
@@ -198,6 +198,7 @@ jobs:
       run: npm run build
       env:
         VITE_BASE: /Scriptor/
+        VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
     - uses: actions/configure-pages@v5
       with:
         enablement: true
