@@ -1,0 +1,500 @@
+import JSZip from 'jszip';
+import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
+import type { BookNode, Project } from './types';
+import { decodeEntities, escapeHtml, orderedNodes } from './text';
+
+/**
+ * Exportação completa do livro, gerada no aparelho (sem servidor):
+ * PDF, EPUB, DOCX e HTML, além de TXT/Markdown/JSON (text.ts/backup.ts).
+ * Metadados registram o Scriptor como plataforma/gerador.
+ */
+
+export interface Run { text: string; bold: boolean; italic: boolean }
+export interface Block {
+  kind: 'paragraph' | 'quote' | 'separator' | 'heading';
+  align: 'left' | 'center' | 'right';
+  runs: Run[];
+}
+
+const COVER_COLORS = [
+  '#0b0e13', '#1d2733', '#2b2118', '#1e2b22',
+  '#2b1e2e', '#33241a', '#14202b', '#3a2c14',
+];
+
+export function generatedCoverColor(project: Project): string {
+  const seed = [...(project.id + project.title)].reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+  return COVER_COLORS[seed % COVER_COLORS.length];
+}
+
+function parseRuns(html: string): Run[] {
+  const runs: Run[] = [];
+  let bold = 0;
+  let italic = 0;
+  const tokenRe = /<(\/?)(strong|b|em|i|br)\b[^>]*>|<[^>]+>|[^<]+/gi;
+  let m: RegExpExecArray | null;
+  while ((m = tokenRe.exec(html)) !== null) {
+    const [token, closing, tag] = m;
+    if (tag) {
+      const t = tag.toLowerCase();
+      if (t === 'br') runs.push({ text: '\n', bold: bold > 0, italic: italic > 0 });
+      else if (t === 'strong' || t === 'b') bold = Math.max(0, bold + (closing ? -1 : 1));
+      else italic = Math.max(0, italic + (closing ? -1 : 1));
+    } else if (!token.startsWith('<')) {
+      const text = decodeEntities(token);
+      if (text) runs.push({ text, bold: bold > 0, italic: italic > 0 });
+    }
+  }
+  return runs;
+}
+
+/** HTML da cena → blocos (parágrafo/citação/separador), sem depender de DOM. */
+export function parseBlocks(html: string): Block[] {
+  const blocks: Block[] = [];
+  const blockRe = /<(p|blockquote|h[1-6])\b([^>]*)>([\s\S]*?)<\/\1>|<hr\s*\/?>/gi;
+  let m: RegExpExecArray | null;
+  let matched = false;
+  while ((m = blockRe.exec(html)) !== null) {
+    matched = true;
+    if (!m[1]) {
+      blocks.push({ kind: 'separator', align: 'center', runs: [] });
+      continue;
+    }
+    const tag = m[1].toLowerCase();
+    const alignMatch = /text-align:\s*(center|right|left)/i.exec(m[2] ?? '');
+    const runs = parseRuns(m[3] ?? '');
+    if (runs.every((r) => !r.text.trim())) continue;
+    blocks.push({
+      kind: tag === 'blockquote' ? 'quote' : tag.startsWith('h') ? 'heading' : 'paragraph',
+      align: (alignMatch?.[1]?.toLowerCase() as Block['align']) ?? 'left',
+      runs,
+    });
+  }
+  if (!matched) {
+    const runs = parseRuns(html);
+    if (runs.some((r) => r.text.trim())) blocks.push({ kind: 'paragraph', align: 'left', runs });
+  }
+  return blocks;
+}
+
+export interface Section { node: BookNode; scenes: BookNode[] }
+
+/** Partes/capítulos (prólogo/epílogo são capítulos) com suas cenas, em ordem. */
+export function bookSections(project: Project): Section[] {
+  const ordered = orderedNodes(project.nodes);
+  const sections: Section[] = [];
+  let current: Section | null = null;
+  for (const node of ordered) {
+    if (node.type === 'part' || node.type === 'chapter') {
+      current = { node, scenes: [] };
+      sections.push(current);
+    } else {
+      if (!current) {
+        current = { node: { ...node, type: 'chapter', title: project.title }, scenes: [] };
+        sections.push(current);
+      }
+      current.scenes.push(node);
+    }
+  }
+  return sections;
+}
+
+const INDENT_CM = { nenhum: 0, pequeno: 0.75, medio: 1.25, grande: 2 } as const;
+
+function runsToHtml(runs: Run[]): string {
+  return runs.map((r) => {
+    let text = escapeHtml(r.text).replace(/\n/g, '<br/>');
+    if (r.italic) text = `<em>${text}</em>`;
+    if (r.bold) text = `<strong>${text}</strong>`;
+    return text;
+  }).join('');
+}
+
+function blockToHtml(block: Block): string {
+  if (block.kind === 'separator') return '<p class="separator">* * *</p>';
+  const tag = block.kind === 'quote' ? 'blockquote' : block.kind === 'heading' ? 'h3' : 'p';
+  const cls = block.align !== 'left' ? ` class="align-${block.align}"` : '';
+  return `<${tag}${cls}>${runsToHtml(block.runs)}</${tag}>`;
+}
+
+function generatedCoverSvg(project: Project): string {
+  const bg = generatedCoverColor(project);
+  const title = escapeHtml(project.title);
+  const author = escapeHtml(project.author);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1200" viewBox="0 0 800 1200">`
+    + `<rect width="800" height="1200" fill="${bg}"/>`
+    + `<circle cx="400" cy="560" r="170" fill="none" stroke="#f2ede1" stroke-width="3" opacity="0.85"/>`
+    + `<text x="400" y="300" text-anchor="middle" fill="#f2ede1" font-family="Georgia, serif" font-size="54" font-weight="bold">${title}</text>`
+    + (author ? `<text x="400" y="1020" text-anchor="middle" fill="#f2ede1" font-family="Georgia, serif" font-size="34">${author}</text>` : '')
+    + `</svg>`;
+}
+
+function coverDataUrl(project: Project): string {
+  return project.coverDataUrl
+    ?? `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(generatedCoverSvg(project))))}`;
+}
+
+function bookCss(project: Project): string {
+  const indent = INDENT_CM[project.settings.indent];
+  return `
+    body { font-family: ${project.settings.font}, Georgia, serif; line-height: 1.7; margin: 0 auto; max-width: 42em; padding: 2em 1.2em; }
+    h1 { text-align: center; } .author { text-align: center; }
+    h2.part { text-align: center; letter-spacing: .2em; text-transform: uppercase; margin-top: 3em; }
+    h2.chapter { text-align: center; margin-top: 2.5em; }
+    p { margin: 0 0 .9em; text-indent: ${indent}cm; text-align: justify; }
+    p.align-center { text-align: center; text-indent: 0; }
+    p.align-right { text-align: right; text-indent: 0; }
+    blockquote { margin: 0 0 .9em 1.5em; font-style: italic; }
+    p.separator { text-align: center; text-indent: 0; letter-spacing: .5em; }
+    .cover { text-align: center; } .cover img { max-width: 100%; }
+  `;
+}
+
+/** HTML completo e autossuficiente (capa embutida). */
+export function exportHtml(project: Project): string {
+  const sections = bookSections(project).map((section) => {
+    const heading = section.node.type === 'part'
+      ? `<h2 class="part">${escapeHtml(section.node.title)}</h2>`
+      : `<h2 class="chapter">${escapeHtml(section.node.title)}</h2>`;
+    const body = section.scenes
+      .map((scene) => parseBlocks(scene.content).map(blockToHtml).join('\n'))
+      .join('\n');
+    return `${heading}\n${body}`;
+  }).join('\n');
+  return `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta name="generator" content="Scriptor"/>
+<meta name="author" content="${escapeHtml(project.author)}"/>
+<title>${escapeHtml(project.title)}</title>
+<style>${bookCss(project)}</style>
+</head>
+<body>
+<div class="cover"><img src="${coverDataUrl(project)}" alt="Capa de ${escapeHtml(project.title)}"/></div>
+<h1>${escapeHtml(project.title)}</h1>
+${project.subtitle ? `<p class="author">${escapeHtml(project.subtitle)}</p>` : ''}
+${project.author ? `<p class="author">${escapeHtml(project.author)}</p>` : ''}
+${sections}
+</body>
+</html>`;
+}
+
+/* ---------------- EPUB ---------------- */
+
+function dataUrlParts(dataUrl: string): { mime: string; base64: string } | null {
+  const m = /^data:([^;]+);base64,(.*)$/s.exec(dataUrl);
+  return m ? { mime: m[1], base64: m[2] } : null;
+}
+
+export async function exportEpub(project: Project): Promise<Blob> {
+  const zip = new JSZip();
+  // mimetype primeiro e sem compressão (exigência do EPUB).
+  zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
+  zip.file('META-INF/container.xml',
+    `<?xml version="1.0" encoding="UTF-8"?>\n<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`);
+
+  const cover = project.coverDataUrl ? dataUrlParts(project.coverDataUrl) : null;
+  const coverExt = cover?.mime === 'image/png' ? 'png' : cover ? 'jpg' : 'svg';
+  const coverMime = cover?.mime ?? 'image/svg+xml';
+  if (cover) zip.file(`OEBPS/cover.${coverExt}`, cover.base64, { base64: true });
+  else zip.file('OEBPS/cover.svg', generatedCoverSvg(project));
+
+  const sections = bookSections(project);
+  const chapterFiles = sections.map((section, i) => {
+    const file = `chapter-${i + 1}.xhtml`;
+    const heading = section.node.type === 'part'
+      ? `<h2 class="part">${escapeHtml(section.node.title)}</h2>`
+      : `<h2 class="chapter">${escapeHtml(section.node.title)}</h2>`;
+    const body = section.scenes
+      .map((scene) => parseBlocks(scene.content).map(blockToHtml).join('\n'))
+      .join('\n');
+    zip.file(`OEBPS/${file}`,
+      `<?xml version="1.0" encoding="utf-8"?>\n<html xmlns="http://www.w3.org/1999/xhtml" lang="pt-BR"><head><title>${escapeHtml(section.node.title)}</title><link rel="stylesheet" type="text/css" href="style.css"/></head><body>${heading}\n${body}</body></html>`);
+    return { file, title: section.node.title };
+  });
+
+  zip.file('OEBPS/style.css', bookCss(project));
+  zip.file('OEBPS/cover.xhtml',
+    `<?xml version="1.0" encoding="utf-8"?>\n<html xmlns="http://www.w3.org/1999/xhtml" lang="pt-BR"><head><title>Capa</title></head><body><div style="text-align:center"><img src="cover.${coverExt}" alt="Capa de ${escapeHtml(project.title)}" style="max-width:100%"/></div></body></html>`);
+  zip.file('OEBPS/title.xhtml',
+    `<?xml version="1.0" encoding="utf-8"?>\n<html xmlns="http://www.w3.org/1999/xhtml" lang="pt-BR"><head><title>${escapeHtml(project.title)}</title><link rel="stylesheet" type="text/css" href="style.css"/></head><body><h1>${escapeHtml(project.title)}</h1>${project.subtitle ? `<p class="author">${escapeHtml(project.subtitle)}</p>` : ''}${project.author ? `<p class="author">${escapeHtml(project.author)}</p>` : ''}</body></html>`);
+
+  const navItems = chapterFiles.map((c) => `<li><a href="${c.file}">${escapeHtml(c.title)}</a></li>`).join('');
+  zip.file('OEBPS/nav.xhtml',
+    `<?xml version="1.0" encoding="utf-8"?>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="pt-BR"><head><title>Sumário</title></head><body><nav epub:type="toc"><h1>Sumário</h1><ol>${navItems}</ol></nav></body></html>`);
+  const ncxItems = chapterFiles.map((c, i) =>
+    `<navPoint id="nav-${i + 1}" playOrder="${i + 1}"><navLabel><text>${escapeHtml(c.title)}</text></navLabel><content src="${c.file}"/></navPoint>`).join('');
+  const bookId = `urn:scriptor:${project.id}`;
+  zip.file('OEBPS/toc.ncx',
+    `<?xml version="1.0" encoding="UTF-8"?>\n<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="${bookId}"/></head><docTitle><text>${escapeHtml(project.title)}</text></docTitle><navMap>${ncxItems}</navMap></ncx>`);
+
+  const manifest = [
+    `<item id="cover-image" href="cover.${coverExt}" media-type="${coverMime}" properties="cover-image"/>`,
+    '<item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/>',
+    '<item id="title" href="title.xhtml" media-type="application/xhtml+xml"/>',
+    '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>',
+    '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',
+    '<item id="style" href="style.css" media-type="text/css"/>',
+    ...chapterFiles.map((c, i) => `<item id="chapter-${i + 1}" href="${c.file}" media-type="application/xhtml+xml"/>`),
+  ].join('');
+  const spine = [
+    '<itemref idref="cover"/>', '<itemref idref="title"/>', '<itemref idref="nav"/>',
+    ...chapterFiles.map((_, i) => `<itemref idref="chapter-${i + 1}"/>`),
+  ].join('');
+  zip.file('OEBPS/content.opf',
+    `<?xml version="1.0" encoding="UTF-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="book-id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="book-id">${bookId}</dc:identifier><dc:title>${escapeHtml(project.title)}</dc:title><dc:creator>${escapeHtml(project.author)}</dc:creator><dc:language>pt-BR</dc:language><meta property="dcterms:modified">${new Date().toISOString().replace(/\.\d+Z$/, 'Z')}</meta><meta name="generator" content="Scriptor"/></metadata><manifest>${manifest}</manifest><spine toc="ncx">${spine}</spine></package>`);
+
+  return zip.generateAsync({ type: 'blob', mimeType: 'application/epub+zip' });
+}
+
+/* ---------------- DOCX ---------------- */
+
+function runsToDocx(runs: Run[]): string {
+  return runs.map((r) => {
+    const props = `${r.bold ? '<w:b/>' : ''}${r.italic ? '<w:i/>' : ''}`;
+    const parts = r.text.split('\n').map((part) =>
+      `<w:r>${props ? `<w:rPr>${props}</w:rPr>` : ''}<w:t xml:space="preserve">${escapeHtml(part)}</w:t></w:r>`);
+    return parts.join('<w:r><w:br/></w:r>');
+  }).join('');
+}
+
+export async function exportDocx(project: Project): Promise<Blob> {
+  const zip = new JSZip();
+  const font = escapeHtml(project.settings.font);
+  const indentTwips = Math.round(INDENT_CM[project.settings.indent] * 567);
+  const cover = project.coverDataUrl ? dataUrlParts(project.coverDataUrl) : null;
+  const coverExt = cover?.mime === 'image/png' ? 'png' : 'jpg';
+
+  const paragraphs: string[] = [];
+  const centered = (text: string, style: string) =>
+    `<w:p><w:pPr><w:pStyle w:val="${style}"/><w:jc w:val="center"/></w:pPr><w:r><w:t xml:space="preserve">${escapeHtml(text)}</w:t></w:r></w:p>`;
+  if (cover) {
+    paragraphs.push(
+      `<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="4572000" cy="6858000"/><wp:docPr id="1" name="Capa"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="0" name="cover.${coverExt}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdCover" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="4572000" cy="6858000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`,
+    );
+  }
+  paragraphs.push(centered(project.title, 'Title'));
+  if (project.subtitle) paragraphs.push(centered(project.subtitle, 'Subtitle'));
+  if (project.author) paragraphs.push(centered(project.author, 'Subtitle'));
+
+  for (const section of bookSections(project)) {
+    paragraphs.push(centered(section.node.title, section.node.type === 'part' ? 'Heading1' : 'Heading2'));
+    for (const scene of section.scenes) {
+      for (const block of parseBlocks(scene.content)) {
+        if (block.kind === 'separator') {
+          paragraphs.push(centered('* * *', 'Normal'));
+          continue;
+        }
+        const jc = block.align === 'center' ? 'center' : block.align === 'right' ? 'right' : 'both';
+        const ind = block.align === 'left' && block.kind === 'paragraph' && indentTwips
+          ? `<w:ind w:firstLine="${indentTwips}"/>` : '';
+        const style = block.kind === 'quote' ? '<w:pStyle w:val="Quote"/>' : '';
+        paragraphs.push(
+          `<w:p><w:pPr>${style}<w:jc w:val="${jc}"/>${ind}</w:pPr>${runsToDocx(block.runs)}</w:p>`,
+        );
+      }
+    }
+  }
+
+  zip.file('[Content_Types].xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${cover ? `<Default Extension="${coverExt}" ContentType="image/${coverExt === 'jpg' ? 'jpeg' : 'png'}"/>` : ''}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`);
+  zip.file('_rels/.rels',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`);
+  zip.file('word/_rels/document.xml.rels',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${cover ? `<Relationship Id="rIdCover" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/cover.${coverExt}"/>` : ''}</Relationships>`);
+  if (cover) zip.file(`word/media/cover.${coverExt}`, cover.base64, { base64: true });
+  zip.file('word/styles.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:cs="${font}"/><w:sz w:val="24"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:line="360" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>`
+    + `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>`
+    + `<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:rPr><w:b/><w:sz w:val="56"/></w:rPr></w:style>`
+    + `<w:style w:type="paragraph" w:styleId="Subtitle"><w:name w:val="Subtitle"/><w:rPr><w:sz w:val="28"/><w:color w:val="595959"/></w:rPr></w:style>`
+    + `<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:rPr><w:b/><w:sz w:val="40"/></w:rPr></w:style>`
+    + `<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:rPr><w:b/><w:sz w:val="32"/></w:rPr></w:style>`
+    + `<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:pPr><w:ind w:left="851"/></w:pPr><w:rPr><w:i/></w:rPr></w:style></w:styles>`);
+  zip.file('word/document.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paragraphs.join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1701" w:right="1418" w:bottom="1701" w:left="1418"/></w:sectPr></w:body></w:document>`);
+  const now = new Date().toISOString();
+  zip.file('docProps/core.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${escapeHtml(project.title)}</dc:title><dc:creator>${escapeHtml(project.author)}</dc:creator><cp:lastModifiedBy>Scriptor</cp:lastModifiedBy><dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified></cp:coreProperties>`);
+
+  return zip.generateAsync({
+    type: 'blob',
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  });
+}
+
+/* ---------------- PDF ---------------- */
+
+const PAGE_W = 420; // A5
+const PAGE_H = 595;
+const MARGIN_X = 52;
+const MARGIN_TOP = 64;
+const MARGIN_BOTTOM = 64;
+
+function pdfFontNames(project: Project) {
+  // Como no original: Georgia/Garamond/Times → Times; Arial/Verdana → Helvetica.
+  const sans = /arial|verdana/i.test(project.settings.font);
+  return sans
+    ? { regular: StandardFonts.Helvetica, bold: StandardFonts.HelveticaBold, italic: StandardFonts.HelveticaOblique, boldItalic: StandardFonts.HelveticaBoldOblique }
+    : { regular: StandardFonts.TimesRoman, bold: StandardFonts.TimesRomanBold, italic: StandardFonts.TimesRomanItalic, boldItalic: StandardFonts.TimesRomanBoldItalic };
+}
+
+interface Fonts { regular: PDFFont; bold: PDFFont; italic: PDFFont; boldItalic: PDFFont }
+const pickFont = (fonts: Fonts, run: Run) =>
+  run.bold && run.italic ? fonts.boldItalic : run.bold ? fonts.bold : run.italic ? fonts.italic : fonts.regular;
+
+function wrapRuns(runs: Run[], fonts: Fonts, size: number, maxWidth: number): { run: Run; text: string }[][] {
+  const lines: { run: Run; text: string }[][] = [];
+  let line: { run: Run; text: string }[] = [];
+  let lineWidth = 0;
+  const pushLine = () => { lines.push(line); line = []; lineWidth = 0; };
+  for (const run of runs) {
+    const font = pickFont(fonts, run);
+    for (const segment of run.text.split('\n')) {
+      const words = segment.split(/(\s+)/).filter(Boolean);
+      for (const word of words) {
+        const width = font.widthOfTextAtSize(word, size);
+        if (lineWidth + width > maxWidth && line.length > 0 && word.trim()) pushLine();
+        if (!line.length && !word.trim()) continue;
+        line.push({ run, text: word });
+        lineWidth += width;
+      }
+      // quebra explícita entre segmentos (exceto após o último)
+      if (segment !== run.text.split('\n').at(-1) && line.length) pushLine();
+    }
+  }
+  if (line.length) pushLine();
+  return lines.length ? lines : [[]];
+}
+
+export async function exportPdf(project: Project): Promise<Blob> {
+  const doc = await PDFDocument.create();
+  doc.setTitle(project.title);
+  doc.setAuthor(project.author);
+  doc.setCreator('Scriptor');
+  doc.setProducer('Scriptor');
+  const names = pdfFontNames(project);
+  const fonts: Fonts = {
+    regular: await doc.embedFont(names.regular),
+    bold: await doc.embedFont(names.bold),
+    italic: await doc.embedFont(names.italic),
+    boldItalic: await doc.embedFont(names.boldItalic),
+  };
+  const size = Math.min(13, Math.max(10.5, project.settings.fontSize * 0.62));
+  const lineHeight = size * 1.55;
+  const indentPt = INDENT_CM[project.settings.indent] * 28.35;
+  const textWidth = PAGE_W - MARGIN_X * 2;
+  let page: PDFPage = doc.addPage([PAGE_W, PAGE_H]);
+  let y = PAGE_H - MARGIN_TOP;
+  let pageNumber = 0;
+
+  const newPage = () => {
+    page = doc.addPage([PAGE_W, PAGE_H]);
+    y = PAGE_H - MARGIN_TOP;
+    pageNumber++;
+    const label = String(pageNumber);
+    page.drawText(label, {
+      x: PAGE_W / 2 - fonts.regular.widthOfTextAtSize(label, 9) / 2,
+      y: 36, size: 9, font: fonts.regular, color: rgb(0.35, 0.35, 0.35),
+    });
+  };
+  const ensure = (needed: number) => { if (y - needed < MARGIN_BOTTOM) newPage(); };
+  const drawCentered = (text: string, font: PDFFont, fontSize: number, gapAfter: number) => {
+    ensure(fontSize + gapAfter);
+    const lines = wrapRuns([{ text, bold: false, italic: false }], { ...fonts, regular: font }, fontSize, textWidth);
+    for (const line of lines) {
+      const lineText = line.map((s) => s.text).join('');
+      page.drawText(lineText, {
+        x: PAGE_W / 2 - font.widthOfTextAtSize(lineText, fontSize) / 2,
+        y: y - fontSize, size: fontSize, font,
+      });
+      y -= fontSize * 1.3;
+    }
+    y -= gapAfter;
+  };
+
+  /* Capa */
+  const cover = project.coverDataUrl ? dataUrlParts(project.coverDataUrl) : null;
+  if (cover) {
+    try {
+      const bytes = Uint8Array.from(atob(cover.base64), (c) => c.charCodeAt(0));
+      const image = cover.mime === 'image/png' ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
+      const scale = Math.min(PAGE_W / image.width, PAGE_H / image.height);
+      page.drawImage(image, {
+        x: (PAGE_W - image.width * scale) / 2,
+        y: (PAGE_H - image.height * scale) / 2,
+        width: image.width * scale,
+        height: image.height * scale,
+      });
+    } catch { /* capa inválida: segue sem imagem */ }
+  } else {
+    const hex = generatedCoverColor(project);
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+    page.drawRectangle({ x: 0, y: 0, width: PAGE_W, height: PAGE_H, color: rgb(r, g, b) });
+    page.drawCircle({
+      x: PAGE_W / 2, y: PAGE_H / 2, size: 86,
+      borderColor: rgb(0.95, 0.93, 0.88), borderWidth: 1.4, opacity: 0.9,
+    });
+    y = PAGE_H - 170;
+    const titleLines = wrapRuns([{ text: project.title, bold: true, italic: false }], fonts, 26, textWidth);
+    for (const line of titleLines) {
+      const lineText = line.map((s) => s.text).join('');
+      page.drawText(lineText, {
+        x: PAGE_W / 2 - fonts.bold.widthOfTextAtSize(lineText, 26) / 2,
+        y, size: 26, font: fonts.bold, color: rgb(0.95, 0.93, 0.88),
+      });
+      y -= 34;
+    }
+    if (project.author) {
+      page.drawText(project.author, {
+        x: PAGE_W / 2 - fonts.regular.widthOfTextAtSize(project.author, 14) / 2,
+        y: 90, size: 14, font: fonts.regular, color: rgb(0.95, 0.93, 0.88),
+      });
+    }
+  }
+
+  /* Página de título */
+  newPage();
+  y = PAGE_H - 190;
+  drawCentered(project.title, fonts.bold, 24, 14);
+  if (project.subtitle) drawCentered(project.subtitle, fonts.italic, 13, 10);
+  if (project.author) drawCentered(project.author, fonts.regular, 13, 0);
+
+  /* Conteúdo */
+  for (const section of bookSections(project)) {
+    newPage();
+    y = PAGE_H - 150;
+    drawCentered(section.node.title, fonts.bold, section.node.type === 'part' ? 20 : 17, 26);
+    for (const scene of section.scenes) {
+      for (const block of parseBlocks(scene.content)) {
+        if (block.kind === 'separator') {
+          y -= 6;
+          drawCentered('* * *', fonts.regular, size, 12);
+          continue;
+        }
+        const quoteIndent = block.kind === 'quote' ? 22 : 0;
+        const firstIndent = block.align === 'left' && block.kind === 'paragraph' ? indentPt : 0;
+        const lines = wrapRuns(block.runs, fonts, size, textWidth - quoteIndent - firstIndent);
+        lines.forEach((line, lineIndex) => {
+          ensure(lineHeight);
+          const lineWidth = line.reduce(
+            (sum, s) => sum + pickFont(fonts, s.run).widthOfTextAtSize(s.text, size), 0);
+          let x = MARGIN_X + quoteIndent + (lineIndex === 0 ? firstIndent : 0);
+          if (block.align === 'center') x = PAGE_W / 2 - lineWidth / 2;
+          if (block.align === 'right') x = PAGE_W - MARGIN_X - lineWidth;
+          for (const segment of line) {
+            const font = pickFont(fonts, segment.run);
+            page.drawText(segment.text, { x, y: y - size, size, font });
+            x += font.widthOfTextAtSize(segment.text, size);
+          }
+          y -= lineHeight;
+        });
+        y -= size * 0.55;
+      }
+    }
+  }
+
+  const bytes = await doc.save();
+  return new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
+}

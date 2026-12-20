@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlignCenter, AlignLeft, AlignRight, ArchiveRestore, ArrowDown, ArrowLeft, ArrowUp,
-  Bold, Book, Bookmark, BookOpen, ChevronRight, Clock, CloudDownload, Copy, Download,
-  FileText, Focus, History, ImagePlus, Italic, Layers, MapPin, Minus, Moon,
+  Bold, Book, Bookmark, BookOpen, Check, ChevronDown, ChevronRight, Clock, CloudDownload, Copy, Download,
+  FileText, Focus, History, ImagePlus, Italic, Layers, Link2, MapPin, Minus, Moon,
   MoreHorizontal, NotebookPen, PanelLeft, PenLine, Pencil, Plus, Quote, RefreshCw,
   RotateCcw, Save, Search, SeparatorHorizontal, Sun, Trash2, Upload, User, Wrench, X,
   type LucideIcon,
@@ -17,7 +17,9 @@ import {
   countOccurrences, countWords, descendantsOf, exportMarkdown, exportTxt, formatDateTime,
   orderedNodes, projectFromManuscript, projectWordCount, replaceInProject, slugify,
 } from '../text';
-import { ConfirmModal, Cover, Modal, Sheet, downloadFile, fileToCoverDataUrl } from './components';
+import { ConfirmModal, Cover, Modal, Sheet, downloadBlob, downloadFile, fileToCoverDataUrl } from './components';
+import { decideBack } from '../navigation';
+import { exportDocx, exportEpub, exportHtml, exportPdf } from '../export';
 import {
   GoogleDriveClient, decideSync, getGoogleClientId, isNativeApp,
   type DriveBackupFile, type SyncBaseline,
@@ -33,7 +35,8 @@ const CARD_LABELS: Record<CardType, { plural: string; singular: string; icon: Lu
   local: { plural: 'Locais', singular: 'Local', icon: MapPin, desc: 'Cenários, regras e atmosfera' },
   nota: { plural: 'Notas', singular: 'Nota', icon: NotebookPen, desc: 'Ideias, regras e lembretes' },
 };
-const STATUS_LABELS: Record<SceneStatus, string> = { rascunho: 'Rascunho', revisao: 'Em revisão', final: 'Final' };
+const STATUS_LABELS: Record<SceneStatus, string> = { ideia: 'Ideia', rascunho: 'Rascunho', revisao: 'Revisão', pronto: 'Pronto', final: 'Pronto' };
+const STATUS_OPTIONS: SceneStatus[] = ['ideia', 'rascunho', 'revisao', 'pronto'];
 const INDENT_LABELS: Record<IndentSize, string> = { nenhum: 'Sem recuo', pequeno: 'Pequeno', medio: 'Médio', grande: 'Grande' };
 
 export function App({ storage }: { storage?: StorageAdapter }) {
@@ -93,6 +96,53 @@ export function App({ storage }: { storage?: StorageAdapter }) {
       setSavedAt(new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
     }, 350);
   }, [state, adapter]);
+
+  /* Botão voltar: fecha folha/modal, volta de tela interna, biblioteca,
+     e só então sai. Vale para o voltar do Android (@capacitor/app) e
+     para o histórico do navegador na web/PWA. */
+  const navRef = useRef({ overlay, focusMode, view, tab, toolView, cardFilter });
+  navRef.current = { overlay, focusMode, view, tab, toolView, cardFilter };
+  useEffect(() => {
+    const handleBack = (): boolean => {
+      const nav = navRef.current;
+      const action = decideBack({
+        overlayOpen: Boolean(nav.overlay),
+        focusMode: nav.focusMode,
+        view: nav.view.kind,
+        tab: nav.tab,
+        toolView: nav.toolView,
+        cardFilter: nav.cardFilter,
+      });
+      if (action === 'close-overlay') setOverlay(null);
+      else if (action === 'exit-focus') setFocusMode(false);
+      else if (action === 'clear-card-filter') setCardFilter(null);
+      else if (action === 'tool-index') setToolView('indice');
+      else if (action === 'library') setView({ kind: 'library' });
+      else return false;
+      return true;
+    };
+    // Web/PWA: entrada sentinela no histórico; voltar interno a repõe.
+    window.history.pushState({ scriptor: true }, '');
+    const onPop = () => {
+      if (handleBack()) window.history.pushState({ scriptor: true }, '');
+    };
+    window.addEventListener('popstate', onPop);
+    // Android nativo: o voltar do aparelho segue a mesma pilha.
+    let removeNative: (() => void) | undefined;
+    const appPlugin = (window as { Capacitor?: { Plugins?: { App?: {
+      addListener: (event: string, cb: () => void) => Promise<{ remove: () => void }>;
+      exitApp: () => void;
+    } } } }).Capacitor?.Plugins?.App;
+    if (appPlugin) {
+      void appPlugin.addListener('backButton', () => {
+        if (!handleBack()) appPlugin.exitApp();
+      }).then((handle) => { removeNative = () => handle.remove(); }).catch(() => undefined);
+    }
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      removeNative?.();
+    };
+  }, []);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -517,7 +567,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
           </div>
           <div className="library-actions">
             <button className="btn primary" onClick={newBookModal}><Plus size={17} strokeWidth={2} aria-hidden="true" /> Novo livro</button>
-            <button className="icon-btn bordered" aria-label="Opções da biblioteca" title="Opções" onClick={libraryMenu}><MoreHorizontal size={19} strokeWidth={2} aria-hidden="true" /></button>
+            <button className="icon-btn bordered" aria-label="Opções da biblioteca" data-tooltip="Opções" onClick={libraryMenu}><MoreHorizontal size={19} strokeWidth={2} aria-hidden="true" /></button>
           </div>
         </div>
         {books.length === 0 ? (
@@ -538,7 +588,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                     <div className="book-name" title={p.title}>{p.title}</div>
                     <div className="book-date">Editado {formatDateTime(p.updatedAt)}</div>
                   </div>
-                  <button className="mini-btn" aria-label={`Opções de ${p.title}`} title="Opções"
+                  <button className="mini-btn" aria-label={`Opções de ${p.title}`} data-tooltip="Opções"
                     onClick={(e) => { e.stopPropagation(); bookMenu(p); }}><MoreHorizontal size={19} strokeWidth={2} aria-hidden="true" /></button>
                 </div>
               </div>
@@ -590,7 +640,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                 <div className="row-title" title={p.title}>{p.title}</div>
                 <div className="row-desc">Excluído {formatDateTime(p.deletedAt!)}</div>
               </div>
-              <button className="mini-btn" aria-label={`Opções de ${p.title}`} title="Opções"
+              <button className="mini-btn" aria-label={`Opções de ${p.title}`} data-tooltip="Opções"
                 onClick={() =>
                   setOverlay(
                     <Sheet title={p.title} onClose={closeOverlay} items={[
@@ -950,7 +1000,7 @@ function Workspace(props: WorkspaceProps) {
       <div className="panel-head">
         <h2 className="panel-title">Estrutura</h2>
         <span className="muted small">{projectWordCount(p)} palavras</span>
-        <button className="icon-btn" aria-label="Adicionar à estrutura" title="Adicionar"
+        <button className="icon-btn" aria-label="Adicionar à estrutura" data-tooltip="Adicionar"
           onClick={() =>
             setOverlay(
               <Sheet title="Adicionar" onClose={closeOverlay} items={[
@@ -990,7 +1040,7 @@ function Workspace(props: WorkspaceProps) {
         <button className="btn" onClick={() => addNode('chapter', null)}>
           <Plus size={16} strokeWidth={2} aria-hidden="true" /> Capítulo
         </button>
-        <button className="icon-btn" aria-label="Adicionar à estrutura" title="Adicionar"
+        <button className="icon-btn" aria-label="Adicionar à estrutura" data-tooltip="Adicionar"
           onClick={() =>
             setOverlay(
               <Sheet title="Adicionar" onClose={closeOverlay} items={[
@@ -1007,13 +1057,50 @@ function Workspace(props: WorkspaceProps) {
 
   /* ---------- Editor ---------- */
 
+  const setSceneStatus = (status: SceneStatus) => {
+    if (!scene) return;
+    update((proj) => ({ ...proj, nodes: proj.nodes.map((n) => (n.id === scene.id ? { ...n, status } : n)) }));
+  };
+  const setFontSize = (delta: number) =>
+    update((proj) => ({
+      ...proj,
+      settings: { ...proj.settings, fontSize: Math.min(26, Math.max(14, proj.settings.fontSize + delta)) },
+    }));
+  const goTool = (tool: ToolView) => { props.setTab('ferramentas'); props.setToolView(tool); };
+
+  const linkCardSheet = () => {
+    if (!scene) return;
+    setOverlay(
+      <Sheet title="Ligar ficha à cena" onClose={closeOverlay}
+        items={p.cards.length === 0
+          ? [{ label: 'Nenhuma ficha criada', icon: User, onClick: () => goTool('fichas') }]
+          : p.cards.map((card) => ({
+            label: card.title,
+            icon: CARD_LABELS[card.type].icon,
+            detail: CARD_LABELS[card.type].singular,
+            checked: card.linkedSceneIds.includes(scene.id),
+            onClick: () => update((proj) => ({
+              ...proj,
+              cards: proj.cards.map((c) => c.id === card.id
+                ? {
+                  ...c,
+                  linkedSceneIds: c.linkedSceneIds.includes(scene.id)
+                    ? c.linkedSceneIds.filter((id) => id !== scene.id)
+                    : [...c.linkedSceneIds, scene.id],
+                }
+                : c),
+            })),
+          }))} />,
+    );
+  };
+
   const editorOptions = () => {
     if (!scene) return;
     setOverlay(
       <Sheet title="Opções" onClose={closeOverlay}>
         <div className="sheet-section">Formatação</div>
-        <button className="sheet-item" onClick={() => { closeOverlay(); exec('formatBlock', 'blockquote'); }}><Quote className="sheet-item-icon" size={20} strokeWidth={1.8} aria-hidden="true" />Citação</button>
-        <button className="sheet-item" onClick={() => { closeOverlay(); exec('insertHTML', '<hr><p></p>'); }}><Minus className="sheet-item-icon" size={20} strokeWidth={1.8} aria-hidden="true" />Separador</button>
+        <button className="sheet-item" onClick={() => { closeOverlay(); exec('formatBlock', 'blockquote'); }}><Quote className="sheet-item-icon" size={18} strokeWidth={2} aria-hidden="true" />Citação</button>
+        <button className="sheet-item" onClick={() => { closeOverlay(); exec('insertHTML', '<hr><p></p>'); }}><SeparatorHorizontal className="sheet-item-icon" size={18} strokeWidth={2} aria-hidden="true" />Separador</button>
         <div className="sheet-section">Texto</div>
         <label>Fonte do livro</label>
         <select value={p.settings.font} onChange={(e) => update((proj) => ({ ...proj, settings: { ...proj.settings, font: e.target.value } }))}>
@@ -1021,9 +1108,9 @@ function Workspace(props: WorkspaceProps) {
         </select>
         <label>Tamanho da fonte</label>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <button className="btn" aria-label="Diminuir fonte" onClick={() => update((proj) => ({ ...proj, settings: { ...proj.settings, fontSize: Math.max(14, proj.settings.fontSize - 1) } }))}>A−</button>
+          <button className="btn" aria-label="Diminuir fonte" onClick={() => setFontSize(-1)}>A−</button>
           <span>{p.settings.fontSize}</span>
-          <button className="btn" aria-label="Aumentar fonte" onClick={() => update((proj) => ({ ...proj, settings: { ...proj.settings, fontSize: Math.min(26, proj.settings.fontSize + 1) } }))}>A+</button>
+          <button className="btn" aria-label="Aumentar fonte" onClick={() => setFontSize(1)}>A+</button>
         </div>
         <label>Recuo de parágrafo</label>
         <select value={p.settings.indent} onChange={(e) => update((proj) => ({ ...proj, settings: { ...proj.settings, indent: e.target.value as IndentSize } }))}>
@@ -1031,42 +1118,117 @@ function Workspace(props: WorkspaceProps) {
         </select>
         <div className="sheet-section">Cena</div>
         <label>Status da cena</label>
-        <select value={scene.status} onChange={(e) => update((proj) => ({ ...proj, nodes: proj.nodes.map((n) => (n.id === scene.id ? { ...n, status: e.target.value as SceneStatus } : n)) }))}>
-          {(Object.keys(STATUS_LABELS) as SceneStatus[]).map((k) => <option key={k} value={k}>{STATUS_LABELS[k]}</option>)}
+        <select value={scene.status === 'final' ? 'pronto' : scene.status} onChange={(e) => setSceneStatus(e.target.value as SceneStatus)}>
+          {STATUS_OPTIONS.map((k) => <option key={k} value={k}>{STATUS_LABELS[k]}</option>)}
         </select>
-        <div className="sheet-sep" />
-        <button className="sheet-item" onClick={() => { closeOverlay(); props.setFocusMode(true); }}><Focus className="sheet-item-icon" size={20} strokeWidth={1.8} aria-hidden="true" />Modo foco</button>
+        <button className="sheet-item" onClick={() => update((proj) => ({
+          ...proj,
+          nodes: proj.nodes.map((n) => (n.id === scene.id ? { ...n, startingPoint: !n.startingPoint } : n)),
+        }))}>
+          <Bookmark className="sheet-item-icon" size={18} strokeWidth={2} aria-hidden="true" />
+          <span className="sheet-item-label">Ponto de partida</span>
+          {scene.startingPoint && <Check size={17} strokeWidth={2} aria-hidden="true" />}
+        </button>
+        <button className="sheet-item" onClick={linkCardSheet}>
+          <Link2 className="sheet-item-icon" size={18} strokeWidth={2} aria-hidden="true" />
+          <span className="sheet-item-label">Ligar ficha</span>
+          <span className="sheet-item-detail">{p.cards.filter((c) => c.linkedSceneIds.includes(scene.id)).length} ligada(s)</span>
+        </button>
+        <div className="sheet-section">Livro</div>
+        <button className="sheet-item" onClick={() => { closeOverlay(); goTool('exportar'); }}><Download className="sheet-item-icon" size={18} strokeWidth={2} aria-hidden="true" />Exportar</button>
+        <button className="sheet-item" onClick={() => { closeOverlay(); goTool('buscar'); }}><Search className="sheet-item-icon" size={18} strokeWidth={2} aria-hidden="true" />Buscar e substituir</button>
+        <button className="sheet-item" onClick={() => { closeOverlay(); goTool('versoes'); }}><History className="sheet-item-icon" size={18} strokeWidth={2} aria-hidden="true" />Registrar versão</button>
+        <button className="sheet-item" onClick={() => { closeOverlay(); goTool('livro'); }}><BookOpen className="sheet-item-icon" size={18} strokeWidth={2} aria-hidden="true" />Dados do livro</button>
         <button className="sheet-item" onClick={props.toggleTheme}>{props.theme === 'dark'
-          ? <Sun className="sheet-item-icon" size={20} strokeWidth={1.8} aria-hidden="true" />
-          : <Moon className="sheet-item-icon" size={20} strokeWidth={1.8} aria-hidden="true" />}
-          {props.theme === 'dark' ? 'Tema claro' : 'Tema escuro'}
+          ? <Sun className="sheet-item-icon" size={18} strokeWidth={2} aria-hidden="true" />
+          : <Moon className="sheet-item-icon" size={18} strokeWidth={2} aria-hidden="true" />}
+          <span className="sheet-item-label">{props.theme === 'dark' ? 'Tema claro' : 'Tema escuro'}</span>
           <span className="sheet-item-detail">Tema atual: {props.theme === 'dark' ? 'escuro' : 'claro'}</span>
         </button>
+        <button className="sheet-item" onClick={() => { closeOverlay(); props.setFocusMode(true); }}><Focus className="sheet-item-icon" size={18} strokeWidth={2} aria-hidden="true" />Modo foco</button>
       </Sheet>,
     );
   };
 
+  const [notesOpen, setNotesOpen] = useState(false);
+  const parentChapter = scene?.parentId ? p.nodes.find((n) => n.id === scene.parentId) : undefined;
+  const linkedCards = scene ? p.cards.filter((c) => c.linkedSceneIds.includes(scene.id)) : [];
+
   const renderEditor = () => (
     <>
       <div className="format-strip" role="toolbar" aria-label="Formatação">
-        <button className="fmt-btn" aria-label="Negrito" title="Negrito" onClick={() => exec('bold')}><Bold size={17} strokeWidth={2} aria-hidden="true" /></button>
-        <button className="fmt-btn" aria-label="Itálico" title="Itálico" onClick={() => exec('italic')}><Italic size={17} strokeWidth={2} aria-hidden="true" /></button>
-        <button className="fmt-btn pc-only" aria-label="Citação" title="Citação" onClick={() => exec('formatBlock', 'blockquote')}><Quote size={17} strokeWidth={2} aria-hidden="true" /></button>
-        <button className="fmt-btn pc-only" aria-label="Separador" title="Separador" onClick={() => exec('insertHTML', '<hr><p></p>')}><SeparatorHorizontal size={17} strokeWidth={2} aria-hidden="true" /></button>
+        <button className="fmt-btn" aria-label="Negrito" data-tooltip="Negrito" onClick={() => exec('bold')}><Bold size={17} strokeWidth={2} aria-hidden="true" /></button>
+        <button className="fmt-btn" aria-label="Itálico" data-tooltip="Itálico" onClick={() => exec('italic')}><Italic size={17} strokeWidth={2} aria-hidden="true" /></button>
+        <button className="fmt-btn pc-only" aria-label="Citação" data-tooltip="Citação" onClick={() => exec('formatBlock', 'blockquote')}><Quote size={17} strokeWidth={2} aria-hidden="true" /></button>
+        <button className="fmt-btn pc-only" aria-label="Separador" data-tooltip="Separador" onClick={() => exec('insertHTML', '<hr><p></p>')}><SeparatorHorizontal size={17} strokeWidth={2} aria-hidden="true" /></button>
         <span className="sep" />
-        <button className="fmt-btn" aria-label="Alinhar à esquerda" title="Alinhar à esquerda" onClick={() => align('left')}><AlignLeft size={17} strokeWidth={2} aria-hidden="true" /></button>
-        <button className="fmt-btn" aria-label="Centralizar" title="Centralizar" onClick={() => align('center')}><AlignCenter size={17} strokeWidth={2} aria-hidden="true" /></button>
-        <button className="fmt-btn" aria-label="Alinhar à direita" title="Alinhar à direita" onClick={() => align('right')}><AlignRight size={17} strokeWidth={2} aria-hidden="true" /></button>
+        <button className="fmt-btn" aria-label="Alinhar à esquerda" data-tooltip="Alinhar à esquerda" onClick={() => align('left')}><AlignLeft size={17} strokeWidth={2} aria-hidden="true" /></button>
+        <button className="fmt-btn" aria-label="Centralizar" data-tooltip="Centralizar" onClick={() => align('center')}><AlignCenter size={17} strokeWidth={2} aria-hidden="true" /></button>
+        <button className="fmt-btn" aria-label="Alinhar à direita" data-tooltip="Alinhar à direita" onClick={() => align('right')}><AlignRight size={17} strokeWidth={2} aria-hidden="true" /></button>
+        <span className="sep pc-only" />
+        <button className="fmt-btn pc-only" aria-label="Diminuir fonte" data-tooltip="Diminuir fonte" onClick={() => setFontSize(-1)}>A−</button>
+        <button className="fmt-btn pc-only" aria-label="Aumentar fonte" data-tooltip="Aumentar fonte" onClick={() => setFontSize(1)}>A+</button>
+        <select className="bar-select pc-only" style={{ width: 148 }} aria-label="Fonte do livro" value={p.settings.font}
+          onChange={(e) => update((proj) => ({ ...proj, settings: { ...proj.settings, font: e.target.value } }))}>
+          {BOOK_FONTS.map((f) => <option key={f} value={f} style={{ fontFamily: f }}>{f}</option>)}
+        </select>
+        <select className="bar-select pc-only" style={{ width: 148 }} aria-label="Recuo de parágrafo" value={p.settings.indent}
+          onChange={(e) => update((proj) => ({ ...proj, settings: { ...proj.settings, indent: e.target.value as IndentSize } }))}>
+          {(Object.keys(INDENT_LABELS) as IndentSize[]).map((k) => <option key={k} value={k}>Recuo: {INDENT_LABELS[k]}</option>)}
+        </select>
+        {scene && (
+          <select className="bar-select pc-only" style={{ width: 116 }} aria-label="Status da cena"
+            value={scene.status === 'final' ? 'pronto' : scene.status}
+            onChange={(e) => setSceneStatus(e.target.value as SceneStatus)}>
+            {STATUS_OPTIONS.map((k) => <option key={k} value={k}>{STATUS_LABELS[k]}</option>)}
+          </select>
+        )}
         <span style={{ flex: 1 }} />
         <span className="muted small">{scene ? `${countWords(scene.content)} palavras` : ''}</span>
-        <button className="fmt-btn mobile-only" aria-label="Opções do editor" title="Opções" onClick={editorOptions}><MoreHorizontal size={19} strokeWidth={2} aria-hidden="true" /></button>
+        <button className="fmt-btn pc-only" aria-label="Modo foco" data-tooltip="Modo foco" onClick={() => props.setFocusMode(true)}><Focus size={17} strokeWidth={2} aria-hidden="true" /></button>
+        <button className="fmt-btn mobile-only" aria-label="Opções do editor" data-tooltip="Opções" onClick={editorOptions}><MoreHorizontal size={19} strokeWidth={2} aria-hidden="true" /></button>
       </div>
       <div className="editor-scroll">
         {scene ? (
           <>
             <div className="scene-head">
-              <div className="scene-title">{scene.title}</div>
-              <div style={{ textAlign: 'center' }}><span className="scene-chip">{STATUS_LABELS[scene.status]}</span></div>
+              {parentChapter && <div className="scene-chapter">{parentChapter.title}</div>}
+              <div className="scene-title" style={{ fontFamily: p.settings.font }}>{scene.title}</div>
+              <div style={{ textAlign: 'center' }}>
+                <span className="scene-chip">
+                  <span className={`status-dot ${scene.status}`} aria-hidden="true" />
+                  {STATUS_LABELS[scene.status]}
+                  {scene.startingPoint ? ' · Ponto de partida' : ''}
+                </span>
+              </div>
+              {linkedCards.length > 0 && (
+                <div className="linked-chips" aria-label="Fichas ligadas à cena">
+                  {linkedCards.map((card) => {
+                    const Icon = CARD_LABELS[card.type].icon;
+                    return (
+                      <button key={card.id} className="linked-chip" onClick={() => cardForm(card)}>
+                        <Icon size={13} strokeWidth={2} aria-hidden="true" /> {card.title}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <div className="scene-notes">
+                <button className="scene-notes-toggle" aria-expanded={notesOpen} onClick={() => setNotesOpen((v) => !v)}>
+                  <NotebookPen size={15} strokeWidth={2} aria-hidden="true" />
+                  Notas da cena
+                  <ChevronDown size={15} strokeWidth={2} aria-hidden="true"
+                    style={{ transform: notesOpen ? 'rotate(180deg)' : undefined, transition: 'transform .15s ease' }} />
+                </button>
+                {notesOpen && (
+                  <textarea className="scene-notes-input" rows={4} placeholder="Notas desta cena"
+                    aria-label="Notas da cena" value={scene.notes ?? ''}
+                    onChange={(e) => update((proj) => ({
+                      ...proj,
+                      nodes: proj.nodes.map((n) => (n.id === scene.id ? { ...n, notes: e.target.value } : n)),
+                    }))} />
+                )}
+              </div>
             </div>
             <div
               ref={editorRef}
@@ -1092,7 +1254,6 @@ function Workspace(props: WorkspaceProps) {
       </div>
     </>
   );
-
   /* ---------- Fichas ---------- */
 
   const cardForm = (existing?: Card, presetType?: CardType) => {
@@ -1154,15 +1315,25 @@ function Workspace(props: WorkspaceProps) {
     );
     return (
       <div className="content-page">
+        {(props.toolView === 'fichas' || props.cardFilter) && (
+          <div className="back-row">
+            <button className="icon-btn" aria-label={props.cardFilter ? 'Voltar a todas as fichas' : 'Voltar a Ferramentas'}
+              data-tooltip="Voltar"
+              onClick={() => (props.cardFilter ? props.setCardFilter(null) : props.setToolView('indice'))}>
+              <ArrowLeft size={19} strokeWidth={2} aria-hidden="true" />
+            </button>
+            <span className="muted small">{props.cardFilter ? 'Todas as fichas' : 'Ferramentas'}</span>
+          </div>
+        )}
         <div className="panel-head">
-          <h2 style={{ fontSize: 24 }}>Fichas</h2>
+          <h2 style={{ fontSize: 24 }}>Fichas{props.cardFilter ? ` · ${CARD_LABELS[props.cardFilter].plural}` : ''}</h2>
           <button className="btn primary" onClick={() => cardForm(undefined, props.cardFilter ?? undefined)}><Plus size={16} strokeWidth={2} aria-hidden="true" /> Nova ficha</button>
         </div>
         <div className="search-row">
           <Search className="search-icon" size={16} strokeWidth={2} aria-hidden="true" />
           <input type="search" placeholder="Buscar fichas" aria-label="Buscar fichas" value={cardQuery} onChange={(e) => setCardQuery(e.target.value)} />
           {cardQuery && (
-            <button className="search-clear" aria-label="Limpar busca" title="Limpar" onClick={() => setCardQuery('')}>
+            <button className="search-clear" aria-label="Limpar busca" data-tooltip="Limpar" onClick={() => setCardQuery('')}>
               <X size={16} strokeWidth={2} aria-hidden="true" />
             </button>
           )}
@@ -1216,7 +1387,7 @@ function Workspace(props: WorkspaceProps) {
   return (
     <div className={`workspace${props.focusMode ? ' focus-mode' : ''}${panelOpen ? '' : ' panel-closed'}`} data-tab={props.tab}>
       <header className="topbar">
-        <button className="icon-btn" aria-label="Voltar à biblioteca" title="Biblioteca" onClick={props.back}><ArrowLeft size={19} strokeWidth={2} aria-hidden="true" /></button>
+        <button className="icon-btn" aria-label="Voltar à biblioteca" data-tooltip="Biblioteca" onClick={props.back}><ArrowLeft size={19} strokeWidth={2} aria-hidden="true" /></button>
         {p.coverDataUrl
           ? <img className="mini-cover" src={p.coverDataUrl} alt="" />
           : <div className="mini-cover-gen" aria-hidden="true"><span /></div>}
@@ -1227,18 +1398,18 @@ function Workspace(props: WorkspaceProps) {
             <span className="status-extra"> · Backup automático ativo</span>
           </div>
         </div>
-        <button className="icon-btn pc-only" aria-label="Mostrar ou ocultar painel" title="Painel"
+        <button className="icon-btn pc-only" aria-label="Mostrar ou ocultar painel" data-tooltip="Painel"
           onClick={() => setPanelOpen((v) => !v)}>
           <PanelLeft size={18} strokeWidth={2} aria-hidden="true" />
         </button>
-        <button className="icon-btn pc-only" aria-label="Buscar e substituir" title="Buscar"
+        <button className="icon-btn pc-only" aria-label="Buscar e substituir" data-tooltip="Buscar"
           onClick={() => { props.setTab('ferramentas'); props.setToolView('buscar'); }}>
           <Search size={18} strokeWidth={2} aria-hidden="true" />
         </button>
         <button className="btn primary pc-only" onClick={() => { props.setTab('ferramentas'); props.setToolView('exportar'); }}>
           <Download size={16} strokeWidth={2} aria-hidden="true" /> Exportar
         </button>
-        <button className="icon-btn bordered" aria-label="Opções do editor" title="Opções" onClick={editorOptions}>
+        <button className="icon-btn bordered" aria-label="Opções do editor" data-tooltip="Opções" onClick={editorOptions}>
           <MoreHorizontal size={19} strokeWidth={2} aria-hidden="true" />
         </button>
       </header>
@@ -1555,28 +1726,36 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
   }
 
   if (props.toolView === 'exportar') {
-    const items: { label: string; desc: string; action?: () => void }[] = [
-      { label: 'Texto (.txt)', desc: 'Livro completo em texto puro', action: () => downloadFile(`${slugify(p.title)}.txt`, exportTxt(p)) },
-      { label: 'Markdown (.md)', desc: 'Com títulos, negrito, itálico e citações', action: () => downloadFile(`${slugify(p.title)}.md`, exportMarkdown(p), 'text/markdown;charset=utf-8') },
-      { label: 'Backup (.json)', desc: 'Livro completo, com capa, fichas e linha do tempo', action: () => downloadFile(`${slugify(p.title)}-backup.json`, serializeBackup(p), 'application/json') },
-      // Pontos de extensão: PDF, EPUB e DOCX entram em versão seguinte,
-      // gerados a partir do mesmo modelo de dados (ver docs/ARQUITETURA.md).
-      { label: 'PDF', desc: 'Em breve' },
-      { label: 'EPUB', desc: 'Em breve' },
-      { label: 'DOCX', desc: 'Em breve' },
+    const runExport = async (label: string, make: () => Promise<Blob> | Blob, filename: string) => {
+      try {
+        downloadBlob(filename, await make());
+        showToast(`${label} exportado.`);
+      } catch {
+        showToast(`Não foi possível exportar em ${label}.`);
+      }
+    };
+    const base = slugify(p.title);
+    const items: { label: string; desc: string; action: () => void }[] = [
+      { label: 'PDF', desc: 'Livro paginado, com capa e capítulos', action: () => void runExport('PDF', () => exportPdf(p), `${base}.pdf`) },
+      { label: 'EPUB', desc: 'Para leitores digitais e aplicativos de leitura', action: () => void runExport('EPUB', () => exportEpub(p), `${base}.epub`) },
+      { label: 'DOCX', desc: 'Para Word e editores compatíveis', action: () => void runExport('DOCX', () => exportDocx(p), `${base}.docx`) },
+      { label: 'HTML', desc: 'Página única, com capa embutida', action: () => void runExport('HTML', () => new Blob([exportHtml(p)], { type: 'text/html;charset=utf-8' }), `${base}.html`) },
+      { label: 'Markdown (.md)', desc: 'Com títulos, negrito, itálico e citações', action: () => downloadFile(`${base}.md`, exportMarkdown(p), 'text/markdown;charset=utf-8') },
+      { label: 'Texto (.txt)', desc: 'Livro completo em texto puro', action: () => downloadFile(`${base}.txt`, exportTxt(p)) },
+      { label: 'Backup (.json)', desc: 'Livro completo, com capa, fichas e linha do tempo', action: () => downloadFile(`${base}-backup.json`, serializeBackup(p), 'application/json') },
     ];
     return (
       <div className="content-page">
         {back('Exportar')}
         <div className="index-grid">
           {items.map((item) => (
-            <button key={item.label} className="index-card" disabled={!item.action} onClick={item.action}
-              style={!item.action ? { opacity: 0.55 } : undefined}>
+            <button key={item.label} className="index-card" onClick={item.action}>
               <span className="index-icon" aria-hidden="true"><Download size={19} strokeWidth={2} /></span>
-              <span>
+              <span className="index-text">
                 <span className="card-title">{item.label}</span>
                 <span className="card-desc" style={{ display: 'block' }}>{item.desc}</span>
               </span>
+              <ChevronRight className="index-chevron" size={18} strokeWidth={2} aria-hidden="true" />
             </button>
           ))}
         </div>
@@ -1671,7 +1850,7 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
       tools: [
         { key: 'buscar', icon: Search, title: 'Buscar e substituir', desc: 'No texto de todas as cenas' },
         { key: 'versoes', icon: History, title: 'Versões e backup', desc: 'Versões registradas e backup JSON', count: p.versions.length },
-        { key: 'exportar', icon: Download, title: 'Exportar', desc: 'TXT, Markdown e backup' },
+        { key: 'exportar', icon: Download, title: 'Exportar', desc: 'PDF, EPUB, DOCX, HTML e mais' },
       ],
     },
     {

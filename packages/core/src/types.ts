@@ -1,6 +1,6 @@
 export type Theme = 'dark' | 'light';
 export type NodeType = 'part' | 'chapter' | 'scene';
-export type SceneStatus = 'rascunho' | 'revisao' | 'final';
+export type SceneStatus = 'ideia' | 'rascunho' | 'revisao' | 'pronto' | 'final';
 export type CardType = 'personagem' | 'local' | 'nota';
 export type IndentSize = 'nenhum' | 'pequeno' | 'medio' | 'grande';
 
@@ -19,6 +19,10 @@ export interface BookNode {
   content: string;
   status: SceneStatus;
   order: number;
+  /** Notas da cena (editor). */
+  notes?: string;
+  /** Cena marcada como ponto de partida da história. */
+  startingPoint?: boolean;
 }
 
 export interface Card {

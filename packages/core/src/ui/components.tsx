@@ -1,6 +1,7 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { X, type LucideIcon } from 'lucide-react';
 import type { Project } from '../types';
+import { shouldCloseSheet } from '../navigation';
 
 const COVER_COLORS = [
   '#0b0e13', '#1d2733', '#2b2118', '#1e2b22',
@@ -24,7 +25,6 @@ export function Cover({ project }: { project: Project }) {
   );
 }
 
-
 /** Trava a rolagem da página enquanto folha/modal está aberto. */
 function useScrollLock() {
   useEffect(() => {
@@ -34,12 +34,99 @@ function useScrollLock() {
   }, []);
 }
 
+/* Último botão tocado/clicado: ancora o menu no PC, como no original. */
+let lastAnchorRect: DOMRect | null = null;
+if (typeof document !== 'undefined') {
+  document.addEventListener('pointerdown', (e) => {
+    const target = (e.target as HTMLElement | null)?.closest?.('button');
+    if (target) lastAnchorRect = target.getBoundingClientRect();
+  }, true);
+}
+
+/**
+ * Arrastar para baixo para fechar (alça/cabeçalho da folha).
+ * O arrasto segue o dedo; limiar de distância/velocidade fecha,
+ * senão a folha volta suave. Não interfere na rolagem interna:
+ * só começa na zona de arrasto.
+ */
+function useDragClose(onClose: () => void) {
+  const [offset, setOffset] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const start = useRef<{ y: number; time: number; pointerId: number } | null>(null);
+
+  const onPointerDown = (e: ReactPointerEvent) => {
+    if ((e.target as HTMLElement).closest('button, input, select, textarea, a')) return;
+    start.current = { y: e.clientY, time: performance.now(), pointerId: e.pointerId };
+    setDragging(true);
+  };
+  useEffect(() => {
+    if (!dragging) return;
+    const move = (e: PointerEvent) => {
+      if (!start.current || e.pointerId !== start.current.pointerId) return;
+      setOffset(Math.max(0, e.clientY - start.current.y));
+    };
+    const up = (e: PointerEvent) => {
+      if (!start.current || e.pointerId !== start.current.pointerId) return;
+      const delta = Math.max(0, e.clientY - start.current.y);
+      const velocity = delta / Math.max(1, performance.now() - start.current.time);
+      start.current = null;
+      setDragging(false);
+      if (shouldCloseSheet(delta, velocity)) {
+        setClosing(true);
+        setOffset(window.innerHeight);
+        window.setTimeout(onClose, 190);
+      } else {
+        setOffset(0);
+      }
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    return () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+  }, [dragging, onClose]);
+
+  return {
+    dragProps: { onPointerDown, className: 'sheet-drag-zone' },
+    style: {
+      transform: offset ? `translateY(${offset}px)` : undefined,
+      transition: dragging ? 'none' : 'transform .19s ease',
+      opacity: closing ? 0.4 : undefined,
+    } as React.CSSProperties,
+  };
+}
+
+/** Posição do painel ancorado ao botão (PC), limitada à janela. */
+function useAnchoredStyle(enabled: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [style, setStyle] = useState<React.CSSProperties>({});
+  useEffect(() => {
+    if (!enabled || window.innerWidth < 640 || !lastAnchorRect || !ref.current) return;
+    const rect = lastAnchorRect;
+    const panel = ref.current.getBoundingClientRect();
+    const width = Math.min(380, window.innerWidth - 24);
+    const left = Math.max(12, Math.min(rect.right - width, window.innerWidth - width - 12));
+    const below = rect.bottom + 6;
+    const top = below + panel.height > window.innerHeight - 12
+      ? Math.max(12, rect.top - panel.height - 6)
+      : below;
+    setStyle({ position: 'fixed', left, top, width, margin: 0 });
+  }, [enabled]);
+  return { ref, style, anchored: Boolean(style.position) };
+}
+
 export interface SheetItem {
   label: string;
   icon?: LucideIcon;
   /** Texto discreto à direita (contagem, tema atual etc.). */
   detail?: string;
   danger?: boolean;
+  /** Marca de ativo (check) à direita. */
+  checked?: boolean;
   onClick: () => void;
 }
 
@@ -54,50 +141,59 @@ export function Sheet({
   children?: ReactNode;
   onClose: () => void;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
+  const drag = useDragClose(onClose);
+  const anchor = useAnchoredStyle(true);
   useScrollLock();
   useEffect(() => {
-    ref.current?.querySelector<HTMLElement>('.sheet-item, input, select, textarea, button')?.focus();
+    anchor.ref.current?.querySelector<HTMLElement>('.sheet-item, input, select, textarea, button')?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onClose]);
   return (
-    <div className="sheet-backdrop" onClick={onClose} role="presentation">
+    <div className={`sheet-backdrop${anchor.anchored ? ' anchored' : ''}`} onClick={onClose} role="presentation">
       <div
         className="sheet"
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        ref={ref}
+        ref={anchor.ref}
+        style={{ ...anchor.style, ...drag.style }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="sheet-head">
-          <div className="sheet-title">{title}</div>
-          <button className="mini-btn" aria-label="Fechar" title="Fechar" onClick={onClose}>
-            <X size={19} strokeWidth={1.9} aria-hidden="true" />
-          </button>
-        </div>
-        {items?.map((item) => {
-          const Icon = item.icon;
-          return (
-            <button
-              key={item.label}
-              className={`sheet-item${item.danger ? ' danger' : ''}`}
-              onClick={() => {
-                onClose();
-                item.onClick();
-              }}
-            >
-              {Icon && <Icon className="sheet-item-icon" size={18} strokeWidth={2} aria-hidden="true" />}
-              <span className="sheet-item-label">{item.label}</span>
-              {item.detail && <span className="sheet-item-detail">{item.detail}</span>}
+        <div {...drag.dragProps}>
+          <div className="sheet-handle" aria-hidden="true" />
+          <div className="sheet-head">
+            <div className="sheet-title">{title}</div>
+            <button className="mini-btn" aria-label="Fechar" data-tooltip="Fechar" onClick={onClose}>
+              <X size={19} strokeWidth={1.9} aria-hidden="true" />
             </button>
-          );
-        })}
-        {children}
+          </div>
+        </div>
+        <div className="sheet-body">
+          {items?.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.label}
+                className={`sheet-item${item.danger ? ' danger' : ''}`}
+                onClick={() => {
+                  onClose();
+                  item.onClick();
+                }}
+              >
+                {Icon && <Icon className="sheet-item-icon" size={18} strokeWidth={2} aria-hidden="true" />}
+                <span className="sheet-item-label">{item.label}</span>
+                {item.detail && <span className="sheet-item-detail">{item.detail}</span>}
+                {item.checked && <span className="sheet-item-check" aria-hidden="true">✓</span>}
+              </button>
+            );
+          })}
+          {children}
+        </div>
       </div>
     </div>
   );
@@ -112,6 +208,7 @@ export function Modal({
   children: ReactNode;
   onClose: () => void;
 }) {
+  const drag = useDragClose(onClose);
   useScrollLock();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -127,13 +224,17 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        style={drag.style}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="modal-head">
-          <h2 style={{ fontSize: 20 }}>{title}</h2>
-          <button className="mini-btn" aria-label="Fechar" title="Fechar" onClick={onClose}>
-            <X size={19} strokeWidth={1.9} aria-hidden="true" />
-          </button>
+        <div {...drag.dragProps}>
+          <div className="sheet-handle modal-handle" aria-hidden="true" />
+          <div className="modal-head">
+            <h2 style={{ fontSize: 20 }}>{title}</h2>
+            <button className="mini-btn" aria-label="Fechar" data-tooltip="Fechar" onClick={onClose}>
+              <X size={19} strokeWidth={1.9} aria-hidden="true" />
+            </button>
+          </div>
         </div>
         {children}
       </div>
@@ -176,13 +277,16 @@ export function ConfirmModal({
 }
 
 export function downloadFile(filename: string, content: string, type = 'text/plain;charset=utf-8') {
-  const blob = new Blob([content], { type });
+  downloadBlob(filename, new Blob([content], { type }));
+}
+
+export function downloadBlob(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
   a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
 /** Reduz a imagem enviada e devolve data URL JPEG (capa). */

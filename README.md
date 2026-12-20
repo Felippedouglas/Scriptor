@@ -40,7 +40,8 @@ Drive do próprio usuário, quando ativado na instalação.
 - Buscar e substituir em todo o livro
 - Salvamento automático, versões registradas e restauração
 - Backup completo em JSON (exportar e importar, incluindo a capa)
-- Exportação em TXT e Markdown
+- Exportação completa: PDF, EPUB, DOCX, HTML, Markdown, TXT e backup
+  JSON, gerados no próprio aparelho, com capa e formatação
 - Lixeiras de livros e de itens, com restauração
 - Tema claro e escuro, interface em português, uso offline
 
@@ -51,7 +52,6 @@ Drive do próprio usuário, quando ativado na instalação.
 
 Em desenvolvimento (ainda não disponíveis nesta versão):
 
-- Exportação em PDF, EPUB e DOCX
 - Importação de manuscritos em DOCX
 
 ## Privacidade
@@ -84,7 +84,7 @@ npm run build   # build de produção do site em apps/web/dist
 
 As releases são geradas automaticamente pelo GitHub Actions
 (`.github/workflows/release.yml`): a cada atualização na branch `main`
-que toque no aplicativo, a release `v0.3.0` é criada/atualizada com o
+que toque no aplicativo, a release `v0.4.0` é criada/atualizada com o
 ZIP da versão web, os instaladores de Windows, Linux e macOS (Tauri) e
 o APK de Android (Capacitor). A versão web também é publicada no
 GitHub Pages pelo workflow `.github/workflows/pages.yml`.
@@ -92,8 +92,9 @@ GitHub Pages pelo workflow `.github/workflows/pages.yml`.
 Estado atual: núcleo web/PWA funcional, com dados salvos localmente no
 aparelho, e cascas desktop (Tauri) e Android (Capacitor) preparadas para
 gerar os instaladores nas releases. O backup/sincronização via Google Drive está implementado no código
-(ativação pelo client ID, ver docs/GOOGLE-DRIVE.md); exportação
-PDF/EPUB/DOCX e importação DOCX são as próximas etapas.
+(ativação pelo client ID, ver docs/GOOGLE-DRIVE.md); exportação completa
+(PDF, EPUB, DOCX, HTML, Markdown, TXT e JSON) disponível; importação
+DOCX é a próxima etapa.
 
 ## Licença
 
