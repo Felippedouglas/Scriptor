@@ -24,6 +24,16 @@ export function Cover({ project }: { project: Project }) {
   );
 }
 
+
+/** Trava a rolagem da página enquanto folha/modal está aberto. */
+function useScrollLock() {
+  useEffect(() => {
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = previous; };
+  }, []);
+}
+
 export interface SheetItem {
   label: string;
   icon?: LucideIcon;
@@ -45,6 +55,7 @@ export function Sheet({
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  useScrollLock();
   useEffect(() => {
     ref.current?.querySelector<HTMLElement>('.sheet-item, input, select, textarea, button')?.focus();
     const onKey = (e: KeyboardEvent) => {
@@ -101,6 +112,7 @@ export function Modal({
   children: ReactNode;
   onClose: () => void;
 }) {
+  useScrollLock();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();

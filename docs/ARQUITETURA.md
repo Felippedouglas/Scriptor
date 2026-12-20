@@ -35,6 +35,14 @@ TypeScript reaproveita o que já existe e foi aprovado.
   ele mesmo criou no Drive do usuário, nada além disso.
 - Estrutura no Drive do usuário: pasta "Scriptor" com um arquivo de backup
   por livro (JSON versionado, mesmo formato do backup atual, incluindo capa).
+- Acesso na interface: importação de livros do Drive direto da
+  biblioteca (menu ⋯ da página inicial) e bloco completo em
+  Ferramentas → Versões e backup (conectar, sincronizar, automático,
+  desconectar), com o mesmo estado de conexão.
+- Login: Google Identity Services na web/PWA; no Android, login nativo
+  (Credential Manager) via `@capgo/capacitor-social-login`, porque o
+  Google bloqueia login em WebView embutida. Os dois caminhos devolvem
+  access token com escopo `drive.file` para a mesma API REST.
 - Sincronização: envio automático após salvar (com atraso curto), botão
   "Sincronizar agora", verificação ao abrir o app. Se o Drive tiver versão
   mais nova, oferece restaurar; se os dois lados mudaram desde a última
@@ -54,7 +62,7 @@ TypeScript reaproveita o que já existe e foi aprovado.
 - Releases automáticas via GitHub Actions
   (`.github/workflows/release.yml`): a cada atualização na branch `main`
   que toque no aplicativo (e também manualmente, via workflow_dispatch),
-  compila e cria/atualiza a release `v0.2.0` com o ZIP da versão web,
+  compila e cria/atualiza a release `v0.3.0` com o ZIP da versão web,
   os instaladores de Windows (NSIS), Linux (AppImage e .deb) e macOS
   (.dmg) via Tauri, e o APK de Android via Capacitor. O usuário final
   baixa direto da release, sem compilar nada.
@@ -80,7 +88,7 @@ TypeScript reaproveita o que já existe e foi aprovado.
 5. Google Drive: login, backup, sincronização e conflitos.
 6. Cascas nativas: desktop (Tauri) e Android (Capacitor).
 7. CI de releases no GitHub Actions + documentação completa.
-8. Testes em cada plataforma e release pública (v0.2.0).
+8. Testes em cada plataforma e release pública (v0.3.0).
 
 ## O que depende de decisão do Felipe
 

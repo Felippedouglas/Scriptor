@@ -3,6 +3,13 @@ import { createRoot } from 'react-dom/client';
 import { App } from '@scriptor/core';
 import '@scriptor/core/styles.css';
 
+// App nativo (Capacitor edge-to-edge): marca o html antes da primeira
+// pintura para o CSS reservar a área da barra de status/gestos.
+const capacitor = (window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+if (capacitor?.isNativePlatform?.()) {
+  document.documentElement.classList.add('native-app');
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />

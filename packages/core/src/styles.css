@@ -1,14 +1,33 @@
 :root {
-  --bg: #0b0d10; --surface: #13171d; --surface2: #1b2028; --border: #29313c;
-  --text: #ece9e0; --muted: #9aa3ae; --accent: #d9a441; --accent-text: #171106;
-  --accent-soft: rgba(217, 164, 65, .14); --danger: #e87a68; --radius: 16px;
+  /* Valores exatos do Scriptor original (tema escuro) */
+  --bg: #0b0e13; --surface: #131922; --surface-2: #1a2230; --paper: #171e29;
+  --border: #26303f; --text: #ece7db; --dim: #9aa3b2; --accent: #d9a441;
+  --on-accent: #1c1503; --danger: #e0655a; --ok: #7fb069; --radius: 16px;
+  /* Apelidos usados por regras mais antigas deste arquivo */
+  --surface2: var(--surface-2); --muted: var(--dim); --accent-text: var(--on-accent);
+  --accent-soft: rgba(217, 164, 65, .14);
   --shadow: 0 10px 30px rgba(0, 0, 0, .35); --shadow-sm: 0 2px 10px rgba(0, 0, 0, .25);
+  /* Áreas seguras (notch, barra de status, barra de gestos) */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  color-scheme: dark;
 }
 [data-theme='light'] {
-  --bg: #f5f1e8; --surface: #ffffff; --surface2: #efe9da; --border: #ddd3bd;
-  --text: #1b1f26; --muted: #5b636e; --accent: #9a6a14; --accent-text: #ffffff;
-  --accent-soft: rgba(154, 106, 20, .12); --danger: #b23a28;
+  --bg: #f3efe6; --surface: #fdfaf3; --surface-2: #f0ead9; --paper: #fffdf7;
+  --border: #ddd4bf; --text: #211d15; --dim: #5f594c; --accent: #85600f;
+  --on-accent: #fff8e6; --danger: #b23a30; --ok: #4c7a3f;
+  --accent-soft: rgba(133, 96, 15, .12);
   --shadow: 0 10px 30px rgba(60, 48, 20, .16); --shadow-sm: 0 2px 10px rgba(60, 48, 20, .10);
+  color-scheme: light;
+}
+/* App nativo (Capacitor edge-to-edge): o WebView Android nem sempre
+   informa env(safe-area-inset-top), então garante o respiro mínimo da
+   barra de status. No navegador comum vale só o env(). */
+html.native-app {
+  --safe-top: max(env(safe-area-inset-top, 0px), 32px);
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), 12px);
 }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
@@ -445,3 +464,114 @@ input:focus, select:focus, textarea:focus {
 .drive-main .card-title, .drive-main .card-desc { display: block; }
 .index-card .count-badge { align-self: flex-end; }
 @media (min-width: 900px) { .editor { padding: 20px 32px; } }
+
+/* ===== Áreas seguras e auditoria de layout (0.3.0) =====
+   O app nativo desenha atrás da barra de status/gestos (edge-to-edge);
+   toda tela com cabeçalho ou rolagem própria reserva os insets. */
+html, body { overscroll-behavior-y: none; }
+body { overflow-x: hidden; }
+img { max-width: 100%; }
+
+/* Páginas de topo (biblioteca, lixeira de projetos, livro não encontrado) */
+.page {
+  padding-top: calc(24px + var(--safe-top));
+  padding-left: calc(16px + var(--safe-left));
+  padding-right: calc(16px + var(--safe-right));
+  padding-bottom: calc(64px + var(--safe-bottom));
+}
+.library-page { padding-bottom: calc(128px + var(--safe-bottom)); }
+@media (min-width: 640px) {
+  .library-page {
+    padding-left: calc(24px + var(--safe-left));
+    padding-right: calc(24px + var(--safe-right));
+  }
+}
+
+/* Cabeçalho do livro/editor */
+.topbar {
+  padding-top: calc(8px + var(--safe-top));
+  padding-left: calc(12px + var(--safe-left));
+  padding-right: calc(12px + var(--safe-right));
+  padding-bottom: 8px;
+}
+.workspace { height: 100dvh; }
+.side-panel, .tools-panel, .editor-scroll, .main-panel {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.side-panel {
+  padding-left: calc(16px + var(--safe-left));
+  padding-bottom: calc(18px + var(--safe-bottom));
+}
+.tools-panel { padding-right: var(--safe-right); }
+.content-page {
+  padding-left: calc(20px + var(--safe-left));
+  padding-right: calc(20px + var(--safe-right));
+  padding-bottom: calc(48px + var(--safe-bottom));
+}
+@media (min-width: 900px) {
+  .tools-panel .content-page {
+    padding-left: 16px;
+    padding-right: calc(16px + var(--safe-right));
+  }
+  .side-panel { padding-left: calc(16px + var(--safe-left)); }
+}
+.editor { padding-bottom: calc(90px + var(--safe-bottom)); }
+
+/* Navegação inferior acima da barra de gestos */
+.bottom-nav {
+  padding-left: calc(8px + var(--safe-left));
+  padding-right: calc(8px + var(--safe-right));
+  padding-bottom: calc(4px + var(--safe-bottom));
+}
+
+/* Folhas e modais: nunca encostam na barra de status nem na de gestos,
+   e a rolagem fica contida neles (não vaza para a página atrás). */
+.sheet-backdrop, .modal-backdrop {
+  padding-top: calc(12px + var(--safe-top));
+  padding-bottom: var(--safe-bottom);
+  padding-left: var(--safe-left);
+  padding-right: var(--safe-right);
+  overscroll-behavior: contain;
+}
+.sheet {
+  max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 12px);
+  padding-left: calc(18px + var(--safe-left));
+  padding-right: calc(18px + var(--safe-right));
+  padding-bottom: calc(18px + var(--safe-bottom));
+  overscroll-behavior: contain;
+}
+.modal-backdrop { padding-left: calc(18px + var(--safe-left)); padding-right: calc(18px + var(--safe-right)); }
+.modal {
+  max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 36px);
+  overscroll-behavior: contain;
+}
+@media (min-width: 760px) {
+  .sheet-backdrop { padding-top: calc(20px + var(--safe-top)); padding-bottom: calc(20px + var(--safe-bottom)); }
+}
+.focus-exit {
+  top: calc(14px + var(--safe-top));
+  right: calc(14px + var(--safe-right));
+}
+.toast { bottom: calc(82px + var(--safe-bottom)); }
+@media (min-width: 760px) { .toast { bottom: calc(24px + var(--safe-bottom)); } }
+
+/* Alvos de toque mínimos de 40px */
+.mini-btn { width: 40px; height: 40px; }
+.fmt-btn { min-width: 40px; height: 40px; }
+.chip-btn { min-height: 40px; }
+.search-clear { width: 40px; height: 40px; padding: 0; align-items: center; justify-content: center; }
+.tree-row { min-height: 44px; }
+.tree-row .row-title { min-height: 40px; display: flex; align-items: center; }
+.drive-auto input { width: 22px; height: 22px; }
+.version-save-row { flex-wrap: wrap; }
+.version-save-row .btn { flex: none; }
+.search-row .btn { flex: none; }
+.back-row { flex-wrap: wrap; }
+.library-heading { min-width: min(240px, 100%); }
+.drive-import-list { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+.drive-import-row {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  border: 1px solid var(--border); border-radius: 16px; background: var(--paper); padding: 14px;
+}
+.drive-import-main { flex: 1; min-width: 180px; }

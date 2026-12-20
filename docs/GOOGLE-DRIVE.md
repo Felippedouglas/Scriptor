@@ -1,11 +1,21 @@
-# Google Drive — ativação do backup e da sincronização
+# Google Drive — ativação do backup, da sincronização e da importação
 
-O Scriptor já traz o código de backup/sincronização com o Google Drive de
-cada usuário (módulo `packages/core/src/drive.ts`, interface em
-**Ferramentas → Versões e backup**). Para funcionar, a instalação precisa
-de um **client ID OAuth** de um projeto gratuito no Google Cloud. Sem ele,
-o aplicativo funciona normalmente offline e a tela de backup mostra a
-sincronização como indisponível nesta instalação.
+O Scriptor já traz o código completo de backup, sincronização e
+importação com o Google Drive de cada usuário (módulo
+`packages/core/src/drive.ts`). Na interface:
+
+- **Biblioteca (página inicial) → menu ⋯ → Importar do Google Drive**:
+  lista os livros da pasta **Scriptor** do Drive e importa o escolhido
+  ou todos, sem sobrescrever livro existente sem perguntar.
+- **Biblioteca → menu ⋯ → Conectar/Sincronizar com o Google Drive**.
+- **Ferramentas → Versões e backup**: conectar, **Sincronizar agora**,
+  sincronização automática opcional após salvar e desconectar.
+
+Para funcionar, a instalação precisa de um **client ID OAuth** de um
+projeto gratuito no Google Cloud. Sem ele, o aplicativo funciona
+normalmente offline e as telas mostram a sincronização como
+indisponível nesta instalação. Nenhum client ID fica fixo no
+código-fonte.
 
 ## Como funciona para o usuário final
 
@@ -15,65 +25,123 @@ sincronização como indisponível nesta instalação.
 - Os backups ficam na pasta **Scriptor** do Drive, um arquivo JSON
   versionado por livro (mesmo formato do backup manual, com capa), com
   nome estável `scriptor-<id-do-livro>.json`.
-- Sincronização manual em **Sincronizar agora** e automática opcional
-  após salvar. Livros que só existem no Drive entram na biblioteca.
+- Livros que só existem no Drive entram na biblioteca pela importação
+  ou pela sincronização.
 - Se o mesmo livro foi alterado no aparelho e no Drive, nada é
   sobrescrito em silêncio: o aplicativo pergunta se mantém a versão do
   aparelho, a do Drive ou as duas.
+- Nenhum dado passa por servidor do Scriptor: o aparelho conversa
+  direto com o Google, e os livros ficam no Drive de cada usuário.
+
+## Como o login funciona em cada plataforma
+
+| Plataforma | Login | O que precisa estar configurado |
+| --- | --- | --- |
+| Site/PWA (navegador) | Google Identity Services no navegador | Client ID **Web** + origens autorizadas |
+| Android (APK) | Login nativo (Credential Manager) pelo plugin `@capgo/capacitor-social-login` | Client ID **Web** (o mesmo) + client ID **Android** registrado no console (pacote + SHA-1) |
+| Desktop (Windows/Linux/macOS) | Mesmo fluxo do navegador, dentro da janela do aplicativo | Client ID **Web**; ver observação abaixo |
+
+O Google bloqueia login dentro de WebView embutida, por isso o Android
+usa o login nativo do sistema. No desktop, o fluxo é o do navegador
+dentro da janela do Tauri; se o Google recusar esse contexto em alguma
+versão, o caminho garantido continua sendo o site/PWA e o Android.
 
 ## Passo a passo para o dono do projeto (uma única vez)
 
+### 1. Criar o projeto e ativar a API
+
 1. Acesse o [Google Cloud Console](https://console.cloud.google.com/) e
    crie um projeto gratuito (por exemplo, **Scriptor**).
-2. Em **APIs e serviços → Biblioteca**, ative a **Google Drive API**.
-3. Em **APIs e serviços → Tela de consentimento OAuth**:
-   - Tipo de usuário: **Externo**.
-   - Nome do aplicativo: **Scriptor — Estúdio de Escrita**.
-   - E-mail de suporte e de contato: o seu.
-   - Escopos: adicione apenas
-     `https://www.googleapis.com/auth/drive.file`.
-   - Enquanto o app estiver em modo de teste, adicione os e-mails das
-     pessoas que vão testar em **Usuários de teste**. Para abrir ao
-     público, envie o app para verificação do Google (a tela de
-     consentimento, a política de privacidade publicada e um vídeo de
-     demonstração costumam ser pedidos).
-4. Em **APIs e serviços → Credenciais → Criar credenciais → ID do cliente
-   OAuth**:
-   - Tipo: **Aplicativo da Web**.
-   - **Origens JavaScript autorizadas**:
-     - `https://felippedouglas.github.io` (site no GitHub Pages)
-     - `http://localhost:5173` (desenvolvimento)
-     - Adicione também a origem de qualquer outro domínio onde o site
-       for hospedado.
-   - Não é necessário URI de redirecionamento (o fluxo é por token no
-     navegador).
-5. Copie o **client ID** gerado (termina em
-   `.apps.googleusercontent.com`).
+2. Em **APIs e serviços → Biblioteca**, procure **Google Drive API** e
+   clique em **Ativar**.
 
-## Onde colar o client ID
+### 2. Tela de consentimento
 
-O código lê o client ID da variável de build `VITE_GOOGLE_CLIENT_ID`
-(nunca fica fixo no código-fonte):
+Em **APIs e serviços → Tela de consentimento OAuth** (em contas novas:
+**Google Auth Platform → Branding/Público-alvo**):
 
-- **GitHub Pages / releases (automação):** no repositório, em
+- Tipo de usuário: **Externo**.
+- Nome do aplicativo: **Scriptor — Estúdio de Escrita**.
+- E-mail de suporte e de contato: o seu.
+- Escopos: adicione apenas
+  `https://www.googleapis.com/auth/drive.file`.
+- Enquanto o app estiver em modo de **teste**, adicione os e-mails das
+  pessoas que vão testar em **Usuários de teste** — só elas conseguem
+  conectar. Para abrir ao público, envie o app para verificação do
+  Google (costumam pedir a tela de consentimento completa, a política
+  de privacidade publicada e um vídeo de demonstração). O escopo
+  `drive.file` é o mínimo e não dá acesso ao restante do Drive.
+
+### 3. Client ID Web (site, Android e desktop)
+
+Em **APIs e serviços → Credenciais → Criar credenciais → ID do cliente
+OAuth**:
+
+- Tipo: **Aplicativo da Web**.
+- **Origens JavaScript autorizadas**:
+  - `https://felippedouglas.github.io` (site no GitHub Pages)
+  - `http://localhost:5173` (desenvolvimento)
+  - a origem de qualquer outro domínio onde o site for hospedado
+- Não é necessário URI de redirecionamento (o fluxo é por token).
+- Copie o **client ID** gerado (termina em
+  `.apps.googleusercontent.com`). É esse valor que vai para a variável
+  `VITE_GOOGLE_CLIENT_ID` (passo 5) — inclusive no Android, onde ele é
+  o `webClientId` do login nativo. **Não** use o client ID Android no
+  lugar dele.
+
+### 4. Client ID Android (só para o APK)
+
+Ainda em **Credenciais → Criar credenciais → ID do cliente OAuth**:
+
+- Tipo: **Android**.
+- Nome do pacote: `app.scriptor.estudio` (exatamente assim).
+- **SHA-1** da chave que assina o APK instalado. Crie um client ID
+  Android para cada chave usada:
+  - **Debug** (builds locais): rode na pasta do projeto Android
+    `cd apps/mobile/android && ./gradlew signingReport` e copie o
+    SHA-1 da variante `debug`.
+  - **Release das releases do GitHub**: o APK publicado é assinado com
+    a chave de debug gerada na automação. Para obter o SHA-1 dela,
+    baixe o `Scriptor-android.apk` da release e rode
+    `keytool -printcert -jarfile Scriptor-android.apk` (requer Java
+    instalado), ou abra o APK no Android Studio. Atenção: se a chave
+    de debug da automação mudar, o SHA-1 muda e precisa ser
+    registrado de novo. Para distribuição séria, o ideal é assinar as
+    releases com uma chave própria e registrar o SHA-1 dela.
+  - **Google Play** (se um dia publicar na loja): o SHA-1 de
+    **App signing key certificate** em Play Console → Integridade do
+    app.
+- Esse client ID Android **não** é colado em nenhum arquivo do
+  projeto: ele só precisa existir no console, ligando pacote + SHA-1
+  ao mesmo projeto do client ID Web. Os dois precisam estar no
+  **mesmo projeto** do Google Cloud.
+- Mudanças no console podem levar de minutos a algumas horas para
+  valer. Erro de "console do desenvolvedor não configurado
+  corretamente" quase sempre é pacote/SHA-1/client ID Web divergente.
+
+### 5. Onde colar o client ID Web
+
+O código lê o client ID da variável de build `VITE_GOOGLE_CLIENT_ID`:
+
+- **GitHub Pages e releases (automação):** no repositório, em
   **Settings → Secrets and variables → Actions → Variables**, crie a
-  variável `VITE_GOOGLE_CLIENT_ID` com o client ID. O workflow já repassa
-  essa variável para o build.
+  variável `VITE_GOOGLE_CLIENT_ID` com o client ID Web. O workflow já
+  repassa essa variável para os builds (site, desktop e Android).
 - **Desenvolvimento local:** crie o arquivo `apps/web/.env.local` com:
 
   ```env
   VITE_GOOGLE_CLIENT_ID=SEU_CLIENT_ID.apps.googleusercontent.com
   ```
 
-Depois disso, basta gerar uma nova versão (push na `main` ou release):
-o botão **Conectar Google Drive** passa a funcionar para os usuários.
+Depois disso, gere uma nova versão (push na `main` ou release): os
+botões **Conectar Google Drive**, **Sincronizar agora** e **Importar do
+Google Drive** passam a funcionar para os usuários (no Android, desde
+que o passo 4 também esteja feito).
 
 ## Observações
 
-- O client ID de aplicativo web não é segredo, mas só funciona nas
-  origens autorizadas acima.
-- Nenhum dado passa por servidor do Scriptor: o navegador conversa
-  direto com o Google, e os livros ficam no Drive de cada usuário.
-- Nas cascas desktop/Android, o fluxo de login no navegador embutido
-  ainda precisa de validação própria; a sincronização está garantida na
-  versão web/PWA.
+- O client ID Web não é segredo, mas só funciona nas origens
+  autorizadas e, no Android, nos APKs com pacote + SHA-1 registrados.
+- Sem a configuração acima, nenhuma tela promete sincronização: a
+  interface mostra o estado neutro e o backup local em JSON continua
+  ativo em todas as plataformas.

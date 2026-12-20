@@ -15,7 +15,7 @@
     "icons:android": "node scripts/generate-android-icons.mjs",
     "icons:desktop": "npm run tauri --workspace=@scriptor/desktop -- icon ../web/public/icons/icon.svg"
   },
-  "version": "0.2.0",
+  "version": "0.3.0",
   "workspaces": [
     "packages/*",
     "apps/*"

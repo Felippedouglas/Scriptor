@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  decideSync, driveFileName, mergeDriveBackups, projectIdFromDriveFileName,
+  GoogleDriveClient, decideSync, driveFileName, mergeDriveBackups,
+  projectIdFromDriveFileName,
 } from '../src/drive';
 
 describe('nome de arquivo no Drive', () => {
@@ -71,5 +72,52 @@ describe('mescla de listagens do Drive', () => {
       ],
     ]);
     expect(merged.map((f) => f.fileId)).toEqual(['2', '3']);
+  });
+});
+
+describe('login nativo (app Capacitor)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('usa o plugin social com escopo drive.file e guarda o token', async () => {
+    const initialize = vi.fn(async () => undefined);
+    const login = vi.fn(async () => ({
+      result: { accessToken: { token: 'token-nativo' } },
+    }));
+    vi.stubGlobal('window', {
+      Capacitor: {
+        isNativePlatform: () => true,
+        Plugins: { SocialLogin: { initialize, login, logout: async () => undefined } },
+      },
+    });
+    const client = new GoogleDriveClient('web-client-id');
+    await client.connect(true);
+    expect(initialize).toHaveBeenCalledWith({
+      google: { webClientId: 'web-client-id', mode: 'online' },
+    });
+    expect(login).toHaveBeenCalledWith({
+      provider: 'google',
+      options: { scopes: ['https://www.googleapis.com/auth/drive.file'] },
+    });
+    expect(client.connected).toBe(true);
+  });
+
+  it('sem token liberado, erro claro de configuração', async () => {
+    vi.stubGlobal('window', {
+      Capacitor: {
+        isNativePlatform: () => true,
+        Plugins: {
+          SocialLogin: {
+            initialize: async () => undefined,
+            login: async () => ({ result: { accessToken: null } }),
+            logout: async () => undefined,
+          },
+        },
+      },
+    });
+    const client = new GoogleDriveClient('web-client-id');
+    await expect(client.connect(true)).rejects.toThrow(/não liberou o acesso ao Drive/);
+    expect(client.connected).toBe(false);
   });
 });

@@ -1,5 +1,15 @@
 {
 	"appId": "app.scriptor.estudio",
 	"appName": "Scriptor",
-	"webDir": "../web/dist"
+	"webDir": "../web/dist",
+	"plugins": {
+		"SocialLogin": {
+			"providers": {
+				"google": true,
+				"facebook": false,
+				"apple": false,
+				"twitter": false
+			}
+		}
+	}
 }

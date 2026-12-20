@@ -4,14 +4,20 @@ import { parseBackup, serializeBackup } from './backup';
 /**
  * Backup e sincronização com o Google Drive do próprio usuário.
  *
- * - Autenticação: Google Identity Services (fluxo de token no navegador).
+ * - Autenticação: na web/PWA, Google Identity Services (fluxo de token no
+ *   navegador). No app nativo (Capacitor/Android), login nativo pelo
+ *   plugin @capgo/capacitor-social-login, porque o Google bloqueia o
+ *   login dentro de WebView embutida. Os dois caminhos devolvem um
+ *   access token com o mesmo escopo e usam a mesma API REST do Drive.
  * - Escopo mínimo `drive.file`: o Scriptor só enxerga os arquivos que ele
  *   mesmo criou no Drive da pessoa.
  * - Um arquivo JSON versionado por livro (mesmo formato do backup manual,
  *   com capa), dentro da pasta "Scriptor", com nome estável por id.
- * - O client ID vem de VITE_GOOGLE_CLIENT_ID (ver docs/GOOGLE-DRIVE.md).
- *   Sem client ID configurado, nada aqui é chamado e o app funciona
- *   normalmente offline.
+ * - O client ID (tipo "Aplicativo da Web") vem de VITE_GOOGLE_CLIENT_ID
+ *   (ver docs/GOOGLE-DRIVE.md). No Android é o mesmo client ID web que
+ *   entra no login nativo; o client ID Android (pacote + SHA-1) existe só
+ *   no Google Cloud Console. Sem client ID configurado, nada aqui é
+ *   chamado e o app funciona normalmente offline.
  */
 
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
@@ -39,7 +45,31 @@ declare global {
         };
       };
     };
+    Capacitor?: {
+      isNativePlatform?: () => boolean;
+      getPlatform?: () => string;
+      Plugins?: {
+        SocialLogin?: {
+          initialize(options: {
+            google: { webClientId: string; mode: 'online' };
+          }): Promise<void>;
+          login(options: {
+            provider: 'google';
+            options: { scopes: string[] };
+          }): Promise<{ result?: { accessToken?: { token?: string } | null } }>;
+          logout(options: { provider: 'google' }): Promise<void>;
+        };
+        SystemBars?: {
+          setStyle(options: { style: 'DARK' | 'LIGHT' }): Promise<void>;
+        };
+      };
+    };
   }
+}
+
+/** Verdadeiro dentro da casca nativa (Capacitor), falso no navegador. */
+export function isNativeApp(): boolean {
+  return Boolean(window.Capacitor?.isNativePlatform?.());
 }
 
 export function getGoogleClientId(): string | null {
@@ -137,8 +167,33 @@ export class GoogleDriveClient {
     return this.token !== null;
   }
 
-  /** Pede o token ao Google (abre a tela de consentimento se preciso). */
+  /**
+   * Pede o token ao Google (abre a tela de consentimento se preciso).
+   * No app nativo usa o login nativo (Credential Manager no Android);
+   * na web/PWA, o fluxo de token do Google Identity Services.
+   */
   async connect(interactive = true): Promise<void> {
+    const socialLogin = window.Capacitor?.Plugins?.SocialLogin;
+    if (isNativeApp() && socialLogin) {
+      await socialLogin.initialize({
+        google: { webClientId: this.clientId, mode: 'online' },
+      });
+      const login = await socialLogin.login({
+        provider: 'google',
+        options: { scopes: [DRIVE_SCOPE] },
+      });
+      const token = login.result?.accessToken?.token;
+      if (!token) {
+        throw new Error(
+          'O Google não liberou o acesso ao Drive. Confira a configuração do aplicativo no Google Cloud (ver docs/GOOGLE-DRIVE.md).',
+        );
+      }
+      this.token = token;
+      return;
+    }
+    if (isNativeApp()) {
+      throw new Error('Login do Google indisponível nesta instalação.');
+    }
     await loadGoogleIdentityServices();
     const oauth2 = window.google?.accounts.oauth2;
     if (!oauth2) throw new Error('Acesso ao Google indisponível neste navegador.');
@@ -156,7 +211,11 @@ export class GoogleDriveClient {
   }
 
   disconnect(): void {
-    if (this.token) window.google?.accounts.oauth2.revoke(this.token);
+    if (this.token && !isNativeApp()) window.google?.accounts.oauth2.revoke(this.token);
+    if (isNativeApp()) {
+      void window.Capacitor?.Plugins?.SocialLogin?.logout({ provider: 'google' })
+        .catch(() => undefined);
+    }
     this.token = null;
     this.folderId = null;
   }

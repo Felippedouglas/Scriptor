@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlignCenter, AlignLeft, AlignRight, ArchiveRestore, ArrowDown, ArrowLeft, ArrowUp,
-  Bold, Book, Bookmark, BookOpen, ChevronRight, Clock, Copy, Download, FileText, Focus,
-  History, ImagePlus, Italic, Layers, MapPin, Minus, Moon, MoreHorizontal, NotebookPen,
-  PanelLeft, PenLine, Pencil, Plus, Quote, RotateCcw, Save, Search, SeparatorHorizontal,
-  Sun, Trash2, Upload, User, Wrench, X, type LucideIcon,
+  Bold, Book, Bookmark, BookOpen, ChevronRight, Clock, CloudDownload, Copy, Download,
+  FileText, Focus, History, ImagePlus, Italic, Layers, MapPin, Minus, Moon,
+  MoreHorizontal, NotebookPen, PanelLeft, PenLine, Pencil, Plus, Quote, RefreshCw,
+  RotateCcw, Save, Search, SeparatorHorizontal, Sun, Trash2, Upload, User, Wrench, X,
+  type LucideIcon,
 } from 'lucide-react';
 import type {
   AppState, BookNode, Card, CardType, IndentSize, NodeType, Project, SceneStatus, TimelineEvent, TrashItem,
@@ -18,7 +19,7 @@ import {
 } from '../text';
 import { ConfirmModal, Cover, Modal, Sheet, downloadFile, fileToCoverDataUrl } from './components';
 import {
-  GoogleDriveClient, decideSync, getGoogleClientId,
+  GoogleDriveClient, decideSync, getGoogleClientId, isNativeApp,
   type DriveBackupFile, type SyncBaseline,
 } from '../drive';
 
@@ -72,6 +73,17 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   useEffect(() => {
     try { localStorage.setItem('scriptor-drive-v1', JSON.stringify(drivePrefs)); } catch { /* sem persistência */ }
   }, [drivePrefs]);
+
+  // App nativo edge-to-edge: o CSS reserva a área da barra de status e
+  // os ícones dela acompanham o tema (claros no escuro, escuros no claro).
+  useEffect(() => {
+    if (isNativeApp()) {
+      document.documentElement.classList.add('native-app');
+      void window.Capacitor?.Plugins?.SystemBars
+        ?.setStyle({ style: state.theme === 'dark' ? 'DARK' : 'LIGHT' })
+        .catch(() => undefined);
+    }
+  }, [state.theme]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = state.theme;
@@ -169,15 +181,21 @@ export function App({ storage }: { storage?: StorageAdapter }) {
     );
   };
 
+  const ensureDriveClient = async (): Promise<GoogleDriveClient> => {
+    if (!driveClientId) throw new Error('Sincronização indisponível nesta instalação.');
+    driveClient.current ??= new GoogleDriveClient(driveClientId);
+    const client = driveClient.current;
+    if (!client.connected) await client.connect(true);
+    setDriveConnected(true);
+    return client;
+  };
+
   const syncDrive = async (options: { connect?: boolean; silent?: boolean } = {}) => {
     if (!driveClientId || driveSyncing.current) return;
     driveSyncing.current = true;
     setDriveSyncingUi(true);
     try {
-      driveClient.current ??= new GoogleDriveClient(driveClientId);
-      const client = driveClient.current;
-      if (!client.connected) await client.connect(options.connect ?? false);
-      setDriveConnected(true);
+      const client = await ensureDriveClient();
       const remoteFiles = await client.listBackups();
       const remoteByProject = new Map(remoteFiles.map((f) => [f.projectId, f]));
       const localProjects = stateRef.current.projects.filter((x) => !x.deletedAt);
@@ -245,6 +263,89 @@ export function App({ storage }: { storage?: StorageAdapter }) {
     driveClient.current?.disconnect();
     setDriveConnected(false);
     showToast('Google Drive desconectado.');
+  };
+
+  /* Importação de livros do Drive a partir da biblioteca. */
+  const importDriveFile = async (
+    client: GoogleDriveClient,
+    file: DriveBackupFile,
+  ): Promise<'imported' | 'conflict'> => {
+    const downloaded = await client.downloadBackup(file);
+    const local = stateRef.current.projects.find((x) => x.id === downloaded.id && !x.deletedAt);
+    if (local && local.updatedAt !== downloaded.updatedAt) {
+      // Já existe neste aparelho com conteúdo diferente: pergunta antes,
+      // nunca sobrescreve em silêncio.
+      showDriveConflicts([{ project: local, file }]);
+      return 'conflict';
+    }
+    if (!local) {
+      setState((st) => ({ ...st, projects: [downloaded, ...st.projects] }));
+    }
+    setDrivePrefs((d) => ({
+      ...d,
+      baselines: {
+        ...d.baselines,
+        [downloaded.id]: {
+          localUpdatedAt: downloaded.updatedAt,
+          remoteModifiedTime: file.modifiedTime,
+        },
+      },
+    }));
+    return 'imported';
+  };
+
+  const openDriveImport = () => {
+    if (!driveClientId) {
+      setOverlay(
+        <Modal title="Importar do Google Drive" onClose={closeOverlay}>
+          <p className="muted">
+            Sincronização indisponível nesta instalação. O backup local
+            continua ativo: exporte e importe o arquivo JSON do livro.
+          </p>
+          <div className="modal-actions">
+            <button className="btn primary" onClick={closeOverlay}>Entendido</button>
+          </div>
+        </Modal>,
+      );
+      return;
+    }
+    setOverlay(
+      <DriveImportModal
+        onClose={closeOverlay}
+        load={async () => {
+          const client = await ensureDriveClient();
+          const files = await client.listBackups();
+          const entries = await Promise.all(files.map(async (file) => {
+            try {
+              const project = await client.downloadBackup(file);
+              return { file, title: project.title, author: project.author };
+            } catch {
+              return { file, title: file.name, author: '' };
+            }
+          }));
+          return { client, entries };
+        }}
+        isLocal={(projectId) =>
+          stateRef.current.projects.some((x) => x.id === projectId && !x.deletedAt)}
+        onImport={async (client, file) => {
+          const result = await importDriveFile(client, file);
+          if (result === 'imported') {
+            closeOverlay();
+            showToast('Livro importado do Google Drive.');
+          }
+        }}
+        onImportAll={async (client, files) => {
+          let imported = 0;
+          for (const file of files) {
+            const result = await importDriveFile(client, file);
+            if (result === 'imported') imported++;
+            else return; // conflito aberto: a escolha fica com a pessoa
+          }
+          closeOverlay();
+          showToast(imported ? `${imported} livro(s) importado(s) do Google Drive.` : 'Nada novo para importar.');
+        }}
+      />,
+    );
   };
 
   // Sincronização automática opcional após salvar (atraso curto).
@@ -376,6 +477,17 @@ export function App({ storage }: { storage?: StorageAdapter }) {
         items={[
           { label: 'Importar manuscrito', icon: Upload, onClick: () => pickFile('.txt,.md,.markdown,text/plain,text/markdown', importManuscriptFile) },
           { label: 'Importar backup', icon: History, onClick: () => pickFile('.json,application/json', importBackupFile) },
+          {
+            label: 'Importar do Google Drive', icon: CloudDownload,
+            detail: driveConnected ? 'Conectado' : undefined,
+            onClick: openDriveImport,
+          },
+          {
+            label: driveConnected ? 'Sincronizar com o Google Drive' : 'Conectar Google Drive',
+            icon: RefreshCw,
+            detail: driveSyncingUi ? 'Sincronizando…' : undefined,
+            onClick: () => (driveClientId ? void syncDrive({ connect: true }) : openDriveImport()),
+          },
           {
             label: 'Lixeira', icon: Trash2,
             detail: String(state.projects.filter((p) => p.deletedAt).length),
@@ -553,6 +665,102 @@ export function App({ storage }: { storage?: StorageAdapter }) {
         disconnect: disconnectDrive,
       }}
     />
+  );
+}
+
+interface DriveImportEntry {
+  file: DriveBackupFile;
+  title: string;
+  author: string;
+}
+
+function DriveImportModal(props: {
+  onClose: () => void;
+  load: () => Promise<{ client: GoogleDriveClient; entries: DriveImportEntry[] }>;
+  isLocal: (projectId: string) => boolean;
+  onImport: (client: GoogleDriveClient, file: DriveBackupFile) => Promise<void>;
+  onImportAll: (client: GoogleDriveClient, files: DriveBackupFile[]) => Promise<void>;
+}) {
+  const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [error, setError] = useState('');
+  const [data, setData] = useState<{ client: GoogleDriveClient; entries: DriveImportEntry[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const loadRef = useRef(props.load);
+  loadRef.current = props.load;
+
+  const start = () => {
+    setPhase('loading');
+    loadRef.current()
+      .then((result) => { setData(result); setPhase('ready'); })
+      .catch((e: unknown) => {
+        setError(e instanceof Error ? e.message : 'Falha ao acessar o Google Drive.');
+        setPhase('error');
+      });
+  };
+  useEffect(start, []);
+
+  const run = async (action: () => Promise<void>) => {
+    setBusy(true);
+    try { await action(); } catch (e) {
+      setError(e instanceof Error ? e.message : 'Falha ao importar do Google Drive.');
+      setPhase('error');
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <Modal title="Importar do Google Drive" onClose={props.onClose}>
+      {phase === 'loading' && <p className="muted">Conectando ao Google Drive…</p>}
+      {phase === 'error' && (
+        <>
+          <p className="muted" style={{ overflowWrap: 'anywhere' }}>{error}</p>
+          <div className="modal-actions">
+            <button className="btn" onClick={props.onClose}>Fechar</button>
+            <button className="btn primary" onClick={start}>Tentar de novo</button>
+          </div>
+        </>
+      )}
+      {phase === 'ready' && data && (
+        data.entries.length === 0 ? (
+          <>
+            <p className="muted">
+              Nenhum livro na pasta Scriptor do Google Drive. Sincronize um
+              livro em Ferramentas → Versões e backup para ele aparecer aqui.
+            </p>
+            <div className="modal-actions">
+              <button className="btn primary" onClick={props.onClose}>Fechar</button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="muted small">Livros na pasta Scriptor do Google Drive:</p>
+            <div className="drive-import-list">
+              {data.entries.map(({ file, title, author }) => (
+                <div key={file.fileId} className="drive-import-row">
+                  <div className="drive-import-main">
+                    <div className="row-title" style={{ fontWeight: 700, overflowWrap: 'anywhere' }}>{title}</div>
+                    <div className="row-desc">
+                      {author ? `${author} · ` : ''}Atualizado {formatDateTime(file.modifiedTime)}
+                      {props.isLocal(file.projectId) ? ' · Já está na biblioteca' : ''}
+                    </div>
+                  </div>
+                  <button className="btn" disabled={busy}
+                    onClick={() => void run(() => props.onImport(data.client, file))}>
+                    <CloudDownload size={16} strokeWidth={2} aria-hidden="true" /> Importar
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div className="modal-actions">
+              <button className="btn" onClick={props.onClose}>Cancelar</button>
+              <button className="btn primary" disabled={busy}
+                onClick={() => void run(() => props.onImportAll(data.client, data.entries.map((e) => e.file)))}>
+                {busy ? 'Importando…' : 'Importar todos'}
+              </button>
+            </div>
+          </>
+        )
+      )}
+    </Modal>
   );
 }
 

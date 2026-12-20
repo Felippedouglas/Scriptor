@@ -26,7 +26,8 @@ repositório. Baixe o arquivo da plataforma desejada:
 
 Os livros e as configurações ficam salvos no aparelho em que o Scriptor
 é usado. Para levar um livro de um aparelho para outro, use a exportação
-e a importação de backup em JSON dentro do aplicativo.
+e a importação de backup em JSON ou o backup/sincronização no Google
+Drive do próprio usuário, quando ativado na instalação.
 
 ## Recursos
 
@@ -44,9 +45,9 @@ e a importação de backup em JSON dentro do aplicativo.
 - Tema claro e escuro, interface em português, uso offline
 
 - Importação de manuscritos em TXT e Markdown
-- Backup e sincronização no Google Drive do próprio usuário
-  (ativação depende do client ID da instalação — ver
-  [docs/GOOGLE-DRIVE.md](docs/GOOGLE-DRIVE.md))
+- Backup, sincronização e importação de livros pelo Google Drive do
+  próprio usuário, direto da biblioteca (ativação depende do client ID
+  da instalação — ver [docs/GOOGLE-DRIVE.md](docs/GOOGLE-DRIVE.md))
 
 Em desenvolvimento (ainda não disponíveis nesta versão):
 
@@ -83,7 +84,7 @@ npm run build   # build de produção do site em apps/web/dist
 
 As releases são geradas automaticamente pelo GitHub Actions
 (`.github/workflows/release.yml`): a cada atualização na branch `main`
-que toque no aplicativo, a release `v0.2.0` é criada/atualizada com o
+que toque no aplicativo, a release `v0.3.0` é criada/atualizada com o
 ZIP da versão web, os instaladores de Windows, Linux e macOS (Tauri) e
 o APK de Android (Capacitor). A versão web também é publicada no
 GitHub Pages pelo workflow `.github/workflows/pages.yml`.
