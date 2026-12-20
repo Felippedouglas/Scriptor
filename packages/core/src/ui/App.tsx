@@ -716,10 +716,13 @@ export function App({ storage }: { storage?: StorageAdapter }) {
     setOverlay(
       <DeleteBookModal
         project={p}
+        driveConnected={driveConnected || drivePrefs.connected}
         onClose={closeOverlay}
         onDeleteLocal={() => {
           closeOverlay(); removeLocal();
-          showToast('Livro excluído deste aparelho. A cópia do Drive foi mantida.');
+          showToast(driveConnected || drivePrefs.connected
+            ? 'Livro excluído deste aparelho. A cópia do Drive foi mantida.'
+            : 'Livro excluído deste aparelho.');
         }}
         onDeleteEverywhere={async () => {
           if (driveClientId) {
@@ -866,10 +869,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
         <div className="library-top">
           <div className="library-heading">
             <div className="library-brand-row">
-              <div className="library-brand">
-                <img className="library-logo" src={LOGO_DATA_URL} alt="" />
-                <div className="eyebrow">SCRIPTOR</div>
-              </div>
+              <div className="eyebrow">SCRIPTOR</div>
               <button className="icon-btn bordered" aria-label="Configurações e conta" data-tooltip="Configurações"
                 onClick={() => setView({ kind: 'settings' })}>
                 <User size={19} strokeWidth={2} aria-hidden="true" />
@@ -1046,6 +1046,8 @@ export function App({ storage }: { storage?: StorageAdapter }) {
  */
 function DeleteBookModal(props: {
   project: Project;
+  /** Opção do Drive só existe para quem está conectado/logado no Drive. */
+  driveConnected: boolean;
   onClose: () => void;
   onDeleteLocal: () => void;
   onDeleteEverywhere: () => Promise<void>;
@@ -1068,7 +1070,7 @@ function DeleteBookModal(props: {
     <Modal title="Excluir livro" locked={busy !== null} onClose={props.onClose}>
       <p className="muted">
         "{props.project.title}" sai da biblioteca e fica na lixeira deste aparelho,
-        de onde pode ser restaurado. Excluir também a cópia do Google Drive?
+        de onde pode ser restaurado.{props.driveConnected ? ' Excluir também a cópia do Google Drive?' : ''}
       </p>
       {busy && (
         <p className="busy-line" aria-live="polite">
@@ -1083,12 +1085,14 @@ function DeleteBookModal(props: {
         <button className="btn" disabled={busy !== null} onClick={() => {
           setBusy('local');
           props.onDeleteLocal();
-        }}>Excluir só deste aparelho</button>
-        <button className="btn danger" disabled={busy !== null} onClick={() => void runDrive()}>
-          {busy === 'drive'
-            ? <><LoaderCircle className="spin" size={16} strokeWidth={2} aria-hidden="true" /> Excluindo…</>
-            : 'Excluir também do Google Drive'}
-        </button>
+        }}>{props.driveConnected ? 'Excluir só deste aparelho' : 'Excluir deste aparelho'}</button>
+        {props.driveConnected && (
+          <button className="btn danger" disabled={busy !== null} onClick={() => void runDrive()}>
+            {busy === 'drive'
+              ? <><LoaderCircle className="spin" size={16} strokeWidth={2} aria-hidden="true" /> Excluindo…</>
+              : 'Excluir também do Google Drive'}
+          </button>
+        )}
         <button className="btn" disabled={busy !== null} onClick={props.onClose}>Cancelar</button>
       </div>
     </Modal>

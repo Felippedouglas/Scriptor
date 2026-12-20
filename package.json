@@ -16,7 +16,7 @@
     "icons:desktop": "node scripts/generate-icons.mjs && npm run tauri --workspace=@scriptor/desktop -- icon ../../assets/logo.png",
     "icons": "node scripts/generate-icons.mjs"
   },
-  "version": "0.6.1",
+  "version": "0.6.2",
   "workspaces": [
     "packages/*",
     "apps/*"

@@ -741,8 +741,6 @@ img { max-width: 100%; }
 
 /* ===== 0.6.0: logo, atualização, animações, toast arrastável ===== */
 /* Logo na biblioteca, configurações e aviso de atualização */
-.library-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.library-logo { width: 30px; height: 30px; border-radius: 8px; flex: none; }
 .settings-logo { width: 44px; height: 44px; border-radius: 12px; flex: none; }
 .update-head { display: flex; align-items: center; gap: 14px; margin-bottom: 6px; }
 .update-logo { width: 52px; height: 52px; border-radius: 14px; flex: none; }
