@@ -1,0 +1,85 @@
+# Scriptor para usuários externos — plano de portabilidade
+
+Data: 19/12/2026
+Objetivo: transformar o Scriptor atual (app dentro do Muse) em plataforma
+independente para usuários externos, com backup/sincronização no Google Drive
+de cada usuário, código em repositório no GitHub, documentação e releases
+baixáveis para site, Android, iOS, Windows, Linux e macOS.
+
+## Decisão de tecnologia (recomendada)
+
+Uma base de código só, em TypeScript, reaproveitando a lógica e a interface
+atuais (que já são web):
+
+- **Núcleo compartilhado (TypeScript + React):** biblioteca, estrutura,
+  editor, fichas, linha do tempo, ferramentas, exportações
+  (PDF, EPUB, DOCX, HTML, Markdown, TXT, JSON) e importações.
+- **Site:** o mesmo núcleo publicado como site/PWA (instalável, funciona
+  offline depois da primeira visita).
+- **Windows, Linux e macOS:** Tauri (casca nativa leve sobre o núcleo web),
+  gerando instaladores .msi/.exe, .AppImage/.deb e .dmg.
+- **Android e iOS:** Capacitor (casca nativa sobre o núcleo web),
+  gerando .apk/.aab e o projeto iOS para a App Store.
+- **Dados locais:** banco local no aparelho (SQLite nas cascas nativas,
+  IndexedDB no site), salvamento automático igual ao atual. O app funciona
+  100% offline; o Drive é backup/sincronização, não requisito.
+
+Alternativa considerada: Flutter (Dart) também cobre as seis plataformas,
+mas exigiria reescrever editor rico e exportações DOCX/EPUB/PDF do zero.
+TypeScript reaproveita o que já existe e foi aprovado.
+
+## Backup e sincronização via Google Drive (de cada usuário)
+
+- Cada usuário conecta a própria conta Google (OAuth 2.0) dentro do app.
+- Permissão mínima: `drive.file` — o Scriptor só enxerga os arquivos que
+  ele mesmo criou no Drive do usuário, nada além disso.
+- Estrutura no Drive do usuário: pasta "Scriptor" com um arquivo de backup
+  por livro (JSON versionado, mesmo formato do backup atual, incluindo capa).
+- Sincronização: envio automático após salvar (com atraso curto), botão
+  "Sincronizar agora", verificação ao abrir o app. Se o Drive tiver versão
+  mais nova, oferece restaurar; se os dois lados mudaram desde a última
+  sincronização, mantém as duas versões e pede decisão — nunca sobrescreve
+  em silêncio.
+- Requer um projeto no Google Cloud (gratuito) em nome do Scriptor, com
+  clientes OAuth para web, Android, iOS e desktop. Para sair do modo de
+  teste e atender qualquer usuário, o Google pede verificação do app
+  (tela de consentimento, política de privacidade, vídeo de demonstração).
+
+## Repositório no GitHub e releases
+
+- Repositório único (monorepo): núcleo, cascas nativas, documentação.
+- Documentação: README (o que é, capturas, downloads), guia do usuário,
+  guia de desenvolvimento (como rodar e compilar), política de privacidade,
+  licença e registro de mudanças (CHANGELOG).
+- Releases automáticas via GitHub Actions: a cada versão marcada (tag),
+  compila e publica na página de Releases os instaladores de Windows,
+  Linux, macOS e Android, além do site. O usuário final baixa direto da
+  release, sem compilar nada.
+- iOS: a Apple não permite baixar e instalar fora da App Store; a release
+  gera o projeto/arquivo para envio à loja. Publicar na App Store exige
+  conta Apple Developer (US$ 99/ano). Google Play exige conta única
+  (US$ 25) — mas o .apk também pode ser baixado direto da release.
+- Assinatura de código: sem certificado, Windows e macOS mostram aviso de
+  "editor desconhecido" na primeira instalação. Certificados são pagos e
+  podem entrar depois; as primeiras releases podem sair sem assinatura,
+  com o aviso explicado na documentação.
+
+## Ordem de execução
+
+1. Criar o repositório e a estrutura do projeto (monorepo, núcleo web).
+2. Portar o núcleo: biblioteca, estrutura, editor, fichas, ferramentas,
+   linha do tempo, lixeiras, temas e menus — mesmo visual aprovado.
+3. Dados locais + importação do backup JSON atual (migração do Muse).
+4. Exportações e importações de manuscrito.
+5. Google Drive: login, backup, sincronização e conflitos.
+6. Cascas nativas: desktop (Tauri) e mobile (Capacitor).
+7. CI de releases no GitHub Actions + documentação completa.
+8. Testes em cada plataforma e primeira release pública (v0.1.0).
+
+## O que depende de decisão do Felipe
+
+- Nome e visibilidade do repositório (público ou privado) e licença
+  (código aberto ou apenas releases públicas).
+- Conta Google Cloud para o projeto OAuth do Drive (gratuita).
+- Contas de loja e certificados de assinatura, quando for publicar
+  nas lojas (podem ficar para depois das primeiras releases).
