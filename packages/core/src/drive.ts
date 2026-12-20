@@ -7,8 +7,13 @@ import { parseBackup, serializeBackup } from './backup';
  * - Autenticação: na web/PWA, Google Identity Services (fluxo de token no
  *   navegador). No app nativo (Capacitor/Android), login nativo pelo
  *   plugin @capgo/capacitor-social-login, porque o Google bloqueia o
- *   login dentro de WebView embutida. Os dois caminhos devolvem um
- *   access token com o mesmo escopo e usam a mesma API REST do Drive.
+ *   login dentro de WebView embutida. No desktop (Tauri:
+ *   Windows/macOS/Linux) acontece o mesmo bloqueio — a origem
+ *   tauri://localhost não é origem autorizada do cliente OAuth Web —
+ *   então o login abre no navegador do sistema e o token volta por um
+ *   endereço local (loopback 127.0.0.1:47821, comando Rust
+ *   google_desktop_login). Todos os caminhos devolvem um access token
+ *   com os mesmos escopos e usam a mesma API REST do Drive.
  * - Escopos: `drive.file` (o Scriptor só enxerga os arquivos que ele
  *   mesmo criou no Drive da pessoa) + `openid profile email`, só para
  *   mostrar foto, nome e e-mail da conta conectada nas Configurações.
@@ -108,6 +113,26 @@ declare global {
 /** Verdadeiro dentro da casca nativa (Capacitor), falso no navegador. */
 export function isNativeApp(): boolean {
   try { return Boolean(window.Capacitor?.isNativePlatform?.()); } catch { return false; }
+}
+
+/** Endereço local de retorno do login Google no desktop (cadastrar no cliente OAuth Web). */
+export const GOOGLE_DESKTOP_REDIRECT_URI = 'http://127.0.0.1:47821/oauth2callback';
+
+interface TauriInvoke {
+  core: { invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> };
+}
+
+/** Verdadeiro dentro da casca desktop (Tauri), falso no navegador/Android. */
+export function isDesktopApp(): boolean {
+  try {
+    const w = window as unknown as { __TAURI__?: TauriInvoke };
+    return Boolean(w.__TAURI__?.core?.invoke);
+  } catch { return false; }
+}
+
+function tauriInvoke(): TauriInvoke | null {
+  const w = window as unknown as { __TAURI__?: TauriInvoke };
+  return w.__TAURI__?.core?.invoke ? w.__TAURI__ : null;
 }
 
 export function getGoogleClientId(): string | null {
@@ -375,6 +400,17 @@ export class GoogleDriveClient {
       if (!interactive) return false;
       throw new Error('Login do Google indisponível nesta instalação.');
     }
+    if (isDesktopApp()) {
+      // Desktop: nunca o GIS dentro do WebView (o Google recusa a
+      // origem tauri://localhost). Sem interação, só vale o token
+      // guardado (já tratado acima); com interação, navegador do
+      // sistema + retorno local.
+      if (!interactive) return false;
+      const { token, expiresIn } = await this.desktopToken();
+      this.saveToken(token, Date.now() + (expiresIn ?? 3600) * 1000);
+      if (!this.accountInfo) await this.fetchAccount();
+      return true;
+    }
     try {
       const { token, expiresIn } = await this.webToken(interactive);
       this.saveToken(token, Date.now() + (expiresIn ?? 3600) * 1000);
@@ -413,6 +449,25 @@ export class GoogleDriveClient {
     }
   }
 
+  /** Login no desktop pelo navegador do sistema (comando Rust). */
+  private async desktopToken(): Promise<{ token: string; expiresIn?: number }> {
+    const tauri = tauriInvoke();
+    if (!tauri) throw new Error('Login do Google indisponível nesta instalação.');
+    try {
+      const result = await tauri.core.invoke<{ accessToken: string; expiresIn?: number }>(
+        'google_desktop_login',
+        { clientId: this.clientId, scope: GOOGLE_SCOPES.join(' ') },
+      );
+      if (!result.accessToken) {
+        throw new Error('O Google não devolveu o acesso ao Drive. Tente conectar de novo.');
+      }
+      return { token: result.accessToken, expiresIn: result.expiresIn };
+    } catch (error) {
+      // O comando Rust já devolve mensagem clara e acionável.
+      throw error instanceof Error ? error : new Error(String(error));
+    }
+  }
+
   private async webToken(interactive: boolean): Promise<{ token: string; expiresIn?: number }> {
     await loadGoogleIdentityServices();
     const oauth2 = window.google?.accounts.oauth2;
@@ -425,10 +480,16 @@ export class GoogleDriveClient {
           if (response.access_token) {
             resolve({ token: response.access_token, expiresIn: response.expires_in });
           } else {
-            reject(new Error('Acesso ao Google Drive não autorizado.'));
+            reject(new Error(
+              `O Google não autorizou o acesso ao Drive${response.error ? ` (${response.error})` : ''}. ` +
+              'Confira se a conta aceitou as permissões; se o erro persistir, a origem deste site pode não estar autorizada no cliente OAuth (ver docs/GOOGLE-DRIVE.md).',
+            ));
           }
         },
-        error_callback: () => reject(new Error('Acesso ao Google Drive não autorizado.')),
+        error_callback: (error) => reject(new Error(
+          `A janela de login do Google foi fechada ou bloqueada${error.type ? ` (${error.type})` : ''}. ` +
+          'Permita janelas pop-up para este site e tente conectar de novo.',
+        )),
       });
       // 'none' = renovação silenciosa: sem tela; se precisar de
       // interação, o Google devolve erro e a pessoa toca em Conectar.
@@ -437,7 +498,14 @@ export class GoogleDriveClient {
   }
 
   disconnect(): void {
-    if (this.token && !isNativeApp()) window.google?.accounts.oauth2.revoke(this.token);
+    if (this.token && isDesktopApp()) {
+      // Sem GIS no desktop: revoga direto no endpoint do Google.
+      void fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(this.token)}`, {
+        method: 'POST',
+      }).catch(() => undefined);
+    } else if (this.token && !isNativeApp()) {
+      window.google?.accounts.oauth2.revoke(this.token);
+    }
     if (isNativeApp()) {
       try {
         void Promise.resolve(window.Capacitor?.Plugins?.SocialLogin?.logout({ provider: 'google' }))

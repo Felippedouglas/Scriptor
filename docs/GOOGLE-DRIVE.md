@@ -47,12 +47,21 @@ código-fonte.
 | --- | --- | --- |
 | Site/PWA (navegador) | Google Identity Services no navegador | Client ID **Web** + origens autorizadas |
 | Android (APK) | Login nativo (Credential Manager) pelo plugin `@capgo/capacitor-social-login` | Client ID **Web** (o mesmo) + client ID **Android** registrado no console (pacote + SHA-1) |
-| Desktop (Windows/Linux/macOS) | Mesmo fluxo do navegador, dentro da janela do aplicativo | Client ID **Web**; ver observação abaixo |
+| Desktop (Windows/Linux/macOS) | Navegador do sistema + retorno local (loopback) | Client ID **Web** + URI de redirecionamento local cadastrada (passo 3) |
 
 O Google bloqueia login dentro de WebView embutida, por isso o Android
-usa o login nativo do sistema. No desktop, o fluxo é o do navegador
-dentro da janela do Tauri; se o Google recusar esse contexto em alguma
-versão, o caminho garantido continua sendo o site/PWA e o Android.
+usa o login nativo do sistema. No desktop acontecia o mesmo: a janela
+do Tauri tem origem `tauri://localhost`, que não é uma origem
+autorizada do cliente OAuth Web, e o Google devolvia "acesso não
+autorizado" (Windows, macOS e Linux, pois os três usam WebView
+embutida). Desde a 0.6.4 o desktop abre a tela do Google no
+**navegador padrão do sistema** e recebe o token de volta num endereço
+local, `http://127.0.0.1:47821/oauth2callback` — o fluxo de retorno
+local que o Google recomenda para aplicativos de computador. Esse
+endereço precisa estar cadastrado uma única vez no cliente OAuth Web
+(passo 3); sem o cadastro, o Google mostra
+`redirect_uri_mismatch` no navegador e o aplicativo avisa o que
+cadastrar. Site/PWA e Android não são afetados por esse problema.
 
 ## Sessão lembrada (login persistente)
 
@@ -61,7 +70,9 @@ ao reabrir, a conexão é restaurada sem tela de login. O token de acesso
 do Google dura cerca de 1 hora e fica guardado só no armazenamento
 local do aplicativo; vencido, ele é renovado em silêncio (site/PWA:
 Google Identity Services sem tela; Android: sessão já autorizada no
-aparelho). Só quando a renovação silenciosa não é possível — por
+aparelho). No desktop, token vencido pede tocar em **Conectar** de
+novo: abre o navegador do sistema, onde a sessão do Google costuma
+continuar ativa, e o retorno é imediato. Só quando a renovação silenciosa não é possível — por
 exemplo, acesso revogado ou troca de conta no navegador — a pessoa
 precisa tocar em **Conectar** de novo nas Configurações, onde a conta
 aparece como lembrada. **Desconectar** apaga o token guardado e esquece
@@ -109,7 +120,13 @@ OAuth**:
   - `https://felippedouglas.github.io` (site no GitHub Pages)
   - `http://localhost:5173` (desenvolvimento)
   - a origem de qualquer outro domínio onde o site for hospedado
-- Não é necessário URI de redirecionamento (o fluxo é por token).
+- **URIs de redirecionamento autorizados** (necessário para o login no
+  desktop, Windows/macOS/Linux): adicione exatamente
+  `http://127.0.0.1:47821/oauth2callback`. É um endereço local do
+  próprio computador de quem usa: o navegador volta para o aplicativo
+  depois do login, sem passar por servidor nenhum. Sem esse cadastro,
+  o login no desktop falha com `redirect_uri_mismatch` (site/PWA e
+  Android continuam funcionando).
 - Copie o **client ID** gerado (termina em
   `.apps.googleusercontent.com`). É esse valor que vai para a variável
   `VITE_GOOGLE_CLIENT_ID` (passo 5) — inclusive no Android, onde ele é
@@ -129,8 +146,8 @@ Ainda em **Credenciais → Criar credenciais → ID do cliente OAuth**:
     SHA-1 da variante `debug`.
   - **Release das releases do GitHub**: o APK publicado é assinado com
     a chave de debug gerada na automação. Para obter o SHA-1 dela,
-    baixe o `Scriptor-0.6.3-android.apk` da release e rode
-    `keytool -printcert -jarfile Scriptor-0.6.3-android.apk` (requer Java
+    baixe o `Scriptor-0.6.4-android.apk` da release e rode
+    `keytool -printcert -jarfile Scriptor-0.6.4-android.apk` (requer Java
     instalado), ou abra o APK no Android Studio. Atenção: se a chave
     de debug da automação mudar, o SHA-1 muda e precisa ser
     registrado de novo. Para distribuição séria, o ideal é assinar as

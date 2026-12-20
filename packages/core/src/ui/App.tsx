@@ -1819,8 +1819,37 @@ function Workspace(props: WorkspaceProps) {
             <span className="status-extra"> · Backup automático ativo</span>
           </div>
         </div>
-        <button className="icon-btn pc-only" aria-label="Mostrar ou ocultar painel" data-tooltip="Painel"
-          onClick={() => setPanelOpen((v) => !v)}>
+        {/* Navegação do PC: no celular quem navega é a barra inferior;
+            no PC ela não existe, então as abas ficam no topo — sem
+            isso, Ferramentas/Fichas em tela cheia não tinham saída
+            para o editor (só voltar à biblioteca). */}
+        <nav className="topbar-nav pc-only" aria-label="Navegação do livro">
+          {([
+            ['editor', PenLine, 'Editor'],
+            ['fichas', User, 'Fichas'],
+            ['ferramentas', Wrench, 'Ferramentas'],
+          ] as [Tab, LucideIcon, string][]).map(([key, Icon, label]) => (
+            <button key={key} className={`topbar-nav-btn${props.tab === key || (key === 'editor' && props.tab === 'estrutura') ? ' active' : ''}`}
+              onClick={() => props.setTab(key)}
+              aria-current={props.tab === key ? 'page' : undefined}>
+              <Icon size={16} strokeWidth={2} aria-hidden="true" />{label}
+            </button>
+          ))}
+        </nav>
+        <button className="icon-btn pc-only"
+          aria-label={props.tab === 'fichas' || props.tab === 'ferramentas' ? 'Voltar ao editor com o painel de estrutura' : 'Mostrar ou ocultar painel'}
+          data-tooltip={props.tab === 'fichas' || props.tab === 'ferramentas' ? 'Editor' : 'Painel'}
+          onClick={() => {
+            // Em Fichas/Ferramentas o painel lateral não existe na tela;
+            // o botão volta ao editor com a estrutura aberta, em vez de
+            // abrir uma lateral vazia.
+            if (props.tab === 'fichas' || props.tab === 'ferramentas') {
+              setPanelOpen(true);
+              props.setTab('editor');
+            } else {
+              setPanelOpen((v) => !v);
+            }
+          }}>
           <PanelLeft size={18} strokeWidth={2} aria-hidden="true" />
         </button>
         <button className="icon-btn pc-only" aria-label="Buscar e substituir" data-tooltip="Buscar"
@@ -1911,7 +1940,14 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
   const back = (title: string) => (
     <div className="back-row">
       <button className="icon-btn" aria-label="Voltar a Ferramentas" data-tooltip="Voltar" onClick={() => props.setToolView('indice')}><ArrowLeft size={19} strokeWidth={2} aria-hidden="true" /></button>
-      <h2 style={{ fontSize: 22 }}>{title}</h2>
+      <h2 style={{ fontSize: 22, flex: 1 }}>{title}</h2>
+      {/* Saída direta para a escrita no PC (no celular, a barra inferior;
+          no painel lateral do editor ela já está ao lado). */}
+      {props.tab === 'ferramentas' && (
+        <button className="btn pc-only" onClick={() => props.setTab('editor')}>
+          <PenLine size={15} strokeWidth={2} aria-hidden="true" /> Editor
+        </button>
+      )}
     </div>
   );
 
@@ -2339,7 +2375,14 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
   ];
   return (
     <div className="content-page">
-      <h2 style={{ fontSize: 24, marginBottom: 8 }}>Ferramentas</h2>
+      <div className="back-row">
+        <h2 style={{ fontSize: 24, flex: 1 }}>Ferramentas</h2>
+        {props.tab === 'ferramentas' && (
+          <button className="btn pc-only" onClick={() => props.setTab('editor')}>
+            <PenLine size={15} strokeWidth={2} aria-hidden="true" /> Voltar ao editor
+          </button>
+        )}
+      </div>
       {toolGroups.map((group) => (
         <div key={group.label}>
           <div className="group-label">{group.label}</div>

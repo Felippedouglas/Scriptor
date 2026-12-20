@@ -871,3 +871,30 @@ img { max-width: 100%; }
   }
   .sheet-backdrop, .modal-backdrop, .bottom-nav .nav-icon { transition: none !important; }
 }
+
+/* Navegação do PC no topo (0.6.4): sem barra inferior, as abas do
+   livro ficam na topbar para Ferramentas/Fichas nunca prenderem a
+   pessoa fora do editor. */
+.topbar-nav { display: none; }
+@media (min-width: 900px) {
+  .topbar-nav {
+    display: inline-flex !important; gap: 4px; flex: none;
+    background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 999px; padding: 4px;
+  }
+  .topbar-nav-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    min-height: 36px; padding: 0 14px; border: none; border-radius: 999px;
+    background: none; color: var(--dim); font: inherit; font-size: 14px;
+    font-weight: 600; cursor: pointer;
+    transition: color .18s ease, background-color .18s ease;
+  }
+  .topbar-nav-btn:hover { color: var(--text); }
+  .topbar-nav-btn.active { background: var(--paper); color: var(--accent); }
+  /* Painel fechado não pode deixar coluna vazia em Fichas/Ferramentas
+     (a regra de 1280px vinha depois e reabria a grade de 2 colunas). */
+  .workspace.panel-closed[data-tab="fichas"] .workspace-body,
+  .workspace.panel-closed[data-tab="ferramentas"] .workspace-body {
+    grid-template-columns: 1fr;
+  }
+}
