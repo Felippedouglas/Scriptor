@@ -26,8 +26,8 @@ import {
 import { decideBack } from '../navigation';
 import { exportDocx, exportEpub, exportHtml, exportPdf } from '../export';
 import {
-  GoogleDriveClient, decideSync, getGoogleClientId, isNativeApp,
-  type DriveBackupFile, type SyncBaseline,
+  GoogleDriveClient, decideSync, getGoogleClientId, isNativeApp, readStoredDriveAccount,
+  type DriveAccount, type DriveBackupFile, type SyncBaseline,
 } from '../drive';
 
 type View = { kind: 'library' } | { kind: 'projectTrash' } | { kind: 'settings' } | { kind: 'book'; id: string };
@@ -66,6 +66,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   const stateRef = useRef(state);
   stateRef.current = state;
   const [driveConnected, setDriveConnected] = useState(false);
+  const [driveAccount, setDriveAccount] = useState<DriveAccount | null>(() => readStoredDriveAccount());
   const [driveSyncingUi, setDriveSyncingUi] = useState(false);
   const [drivePrefs, setDrivePrefs] = useState<{
     autoSync: boolean; saveToDrive: boolean; lastSyncAt: string | null;
@@ -440,6 +441,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
     const client = driveClient.current;
     if (!client.connected) await client.connect(true);
     setDriveConnected(true);
+    setDriveAccount(client.account);
     setDrivePrefs((d) => (d.connected ? d : { ...d, connected: true }));
     return client;
   };
@@ -456,10 +458,14 @@ export function App({ storage }: { storage?: StorageAdapter }) {
     const client = driveClient.current;
     if (client.connected) {
       setDriveConnected(true);
+      setDriveAccount(client.account);
       return;
     }
     void client.connect(false).then((ok) => {
-      if (ok) setDriveConnected(true);
+      if (ok) {
+        setDriveConnected(true);
+        setDriveAccount(client.account);
+      }
     }).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [driveClientId, drivePrefs.connected]);
@@ -537,6 +543,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   const disconnectDrive = () => {
     driveClient.current?.disconnect();
     setDriveConnected(false);
+    setDriveAccount(null);
     setDrivePrefs((d) => ({ ...d, connected: false }));
     showToast('Google Drive desconectado.');
   };
@@ -786,7 +793,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
       </label>
     );
     return (
-      <div className="page settings-page">
+      <div className="page settings-page" key="settings">
         <div className="back-row">
           <button className="icon-btn" aria-label="Voltar à biblioteca" data-tooltip="Voltar"
             onClick={() => setView({ kind: 'library' })}>
@@ -796,14 +803,19 @@ export function App({ storage }: { storage?: StorageAdapter }) {
         </div>
 
         <div className="group-label">Conta e Google Drive</div>
-        {row(<User size={19} strokeWidth={2} />, 'Google Drive',
+        {row(driveAccount?.picture
+            ? <img className="account-avatar" src={driveAccount.picture} alt="" referrerPolicy="no-referrer" />
+            : driveAccount && (driveAccount.name || driveAccount.email)
+              ? <span className="account-initial" aria-hidden="true">{(driveAccount.name ?? driveAccount.email ?? '?').trim().charAt(0).toUpperCase()}</span>
+              : <User size={19} strokeWidth={2} />,
+          driveAccount?.name ?? 'Google Drive',
           !driveClientId
             ? 'Sincronização indisponível nesta instalação. O backup local continua ativo.'
-            : driveConnected
-              ? `Conectado${drivePrefs.lastSyncAt ? ` · Última sincronização ${formatDateTime(drivePrefs.lastSyncAt)}` : ''}`
-              : drivePrefs.connected
-                ? 'Conta lembrada neste aparelho. Toque em Conectar para renovar o acesso.'
-                : 'Backup dos livros no Drive da própria conta. A conexão fica lembrada neste aparelho; a sincronização acontece ao conectar e, depois, só quando solicitada.',
+            : driveConnected || drivePrefs.connected
+              ? [driveAccount?.email, driveConnected ? 'Conectado' : 'Conta lembrada neste aparelho',
+                  drivePrefs.lastSyncAt ? `Última sincronização ${formatDateTime(drivePrefs.lastSyncAt)}` : null,
+                ].filter(Boolean).join(' · ')
+              : 'Backup dos livros no Drive da própria conta. A conexão fica lembrada neste aparelho; a sincronização acontece ao conectar e, depois, só quando solicitada.',
           !driveClientId
             ? <button className="btn" disabled>Conectar</button>
             : driveConnected
@@ -865,14 +877,16 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   const renderLibrary = () => {
     const books = state.projects.filter((p) => !p.deletedAt);
     return (
-      <div className="page library-page">
+      <div className="page library-page" key="library">
         <div className="library-top">
           <div className="library-heading">
             <div className="library-brand-row">
               <div className="eyebrow">SCRIPTOR</div>
               <button className="icon-btn bordered" aria-label="Configurações e conta" data-tooltip="Configurações"
                 onClick={() => setView({ kind: 'settings' })}>
-                <User size={19} strokeWidth={2} aria-hidden="true" />
+                {driveAccount?.picture
+                  ? <img className="account-avatar small" src={driveAccount.picture} alt="" referrerPolicy="no-referrer" />
+                  : <User size={19} strokeWidth={2} aria-hidden="true" />}
               </button>
             </div>
             <h1 className="library-title">Biblioteca</h1>
@@ -1822,9 +1836,11 @@ function Workspace(props: WorkspaceProps) {
       </header>
       <div className="workspace-body" data-tab={props.tab}>
         <aside className="side-panel">
-          {props.tab === 'estrutura' || props.tab === 'editor' ? renderStructure() : null}
-          {props.tab === 'fichas' && <CardsPanel {...props} renderCards={renderCards} />}
-          {props.tab === 'ferramentas' && <ToolsPanel {...props} renderCards={renderCards} scene={scene} />}
+          <div className="tab-enter" key={props.tab}>
+            {props.tab === 'estrutura' || props.tab === 'editor' ? renderStructure() : null}
+            {props.tab === 'fichas' && <CardsPanel {...props} renderCards={renderCards} />}
+            {props.tab === 'ferramentas' && <ToolsPanel {...props} renderCards={renderCards} scene={scene} />}
+          </div>
         </aside>
         <main className="main-panel">
           {/* O editor fica sempre montado (só oculto nas outras abas):
@@ -1833,11 +1849,17 @@ function Workspace(props: WorkspaceProps) {
           <div className="editor-pane" hidden={props.tab === 'fichas' || props.tab === 'ferramentas'}>
             {renderEditor()}
           </div>
-          {props.tab === 'fichas' && renderCards()}
-          {props.tab === 'ferramentas' && <ToolsPanel {...props} renderCards={renderCards} scene={scene} />}
+          {props.tab !== 'editor' && props.tab !== 'estrutura' && (
+            <div className="tab-enter" key={`${props.tab}-${props.toolView}-${props.cardFilter ?? ''}`}>
+              {props.tab === 'fichas' && renderCards()}
+              {props.tab === 'ferramentas' && <ToolsPanel {...props} renderCards={renderCards} scene={scene} />}
+            </div>
+          )}
         </main>
         <aside className="tools-panel">
-          <ToolsPanel {...props} renderCards={renderCards} scene={scene} />
+          <div className="tab-enter" key={props.toolView}>
+            <ToolsPanel {...props} renderCards={renderCards} scene={scene} />
+          </div>
         </aside>
       </div>
       {props.focusMode && (

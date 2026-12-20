@@ -62,7 +62,7 @@ TypeScript reaproveita o que já existe e foi aprovado.
 - Releases automáticas via GitHub Actions
   (`.github/workflows/release.yml`): a cada atualização na branch `main`
   que toque no aplicativo (e também manualmente, via workflow_dispatch),
-  compila e cria/atualiza a release `v0.6.2` com o ZIP da versão web,
+  compila e cria/atualiza a release `v0.6.3` com o ZIP da versão web,
   os instaladores de Windows (NSIS), Linux (AppImage e .deb) e macOS
   (.dmg) via Tauri, e o APK de Android via Capacitor. O usuário final
   baixa direto da release, sem compilar nada.
@@ -88,7 +88,7 @@ TypeScript reaproveita o que já existe e foi aprovado.
 5. Google Drive: login, backup, sincronização e conflitos.
 6. Cascas nativas: desktop (Tauri) e Android (Capacitor).
 7. CI de releases no GitHub Actions + documentação completa.
-8. Testes em cada plataforma e release pública (v0.6.2).
+8. Testes em cada plataforma e release pública (v0.6.3).
 
 ## O que depende de decisão do Felipe
 

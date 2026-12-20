@@ -80,7 +80,7 @@ describe('login nativo (app Capacitor)', () => {
     vi.unstubAllGlobals();
   });
 
-  it('usa o plugin social com escopo drive.file e guarda o token', async () => {
+  it('usa o plugin social com drive.file + identidade e guarda o token', async () => {
     const initialize = vi.fn(async () => undefined);
     const login = vi.fn(async () => ({
       result: { accessToken: { token: 'token-nativo' } },
@@ -98,7 +98,7 @@ describe('login nativo (app Capacitor)', () => {
     });
     expect(login).toHaveBeenCalledWith({
       provider: 'google',
-      options: { scopes: ['https://www.googleapis.com/auth/drive.file'] },
+      options: { scopes: ['https://www.googleapis.com/auth/drive.file', 'openid', 'profile', 'email'] },
     });
     expect(client.connected).toBe(true);
   });

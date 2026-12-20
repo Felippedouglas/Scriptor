@@ -9,8 +9,11 @@ import { parseBackup, serializeBackup } from './backup';
  *   plugin @capgo/capacitor-social-login, porque o Google bloqueia o
  *   login dentro de WebView embutida. Os dois caminhos devolvem um
  *   access token com o mesmo escopo e usam a mesma API REST do Drive.
- * - Escopo mínimo `drive.file`: o Scriptor só enxerga os arquivos que ele
- *   mesmo criou no Drive da pessoa.
+ * - Escopos: `drive.file` (o Scriptor só enxerga os arquivos que ele
+ *   mesmo criou no Drive da pessoa) + `openid profile email`, só para
+ *   mostrar foto, nome e e-mail da conta conectada nas Configurações.
+ *   São escopos não sensíveis; quem já tinha conectado pode precisar
+ *   confirmar o consentimento uma vez ao reconectar.
  * - Um arquivo JSON versionado por livro (mesmo formato do backup manual,
  *   com capa), dentro da pasta "Scriptor", com nome estável por id.
  * - O client ID (tipo "Aplicativo da Web") vem de VITE_GOOGLE_CLIENT_ID
@@ -29,6 +32,15 @@ import { parseBackup, serializeBackup } from './backup';
  */
 
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+/** Escopos pedidos no login: Drive (arquivos do app) + identidade básica. */
+export const GOOGLE_SCOPES = [DRIVE_SCOPE, 'openid', 'profile', 'email'];
+
+/** Conta Google conectada, para exibição nas Configurações. */
+export interface DriveAccount {
+  name: string | null;
+  email: string | null;
+  picture: string | null;
+}
 export const DRIVE_FOLDER_NAME = 'Scriptor';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
@@ -68,7 +80,12 @@ declare global {
             provider: 'google';
             options: { scopes: string[] };
           }): Promise<{
-            result?: { accessToken?: { token?: string; expires?: string } | null };
+            result?: {
+              accessToken?: { token?: string; expires?: string } | null;
+              profile?: {
+                email?: string | null; name?: string | null; imageUrl?: string | null;
+              } | null;
+            };
           }>;
           logout(options: { provider: 'google' }): Promise<void>;
           isLoggedIn?(options: { provider: 'google' }): Promise<{ isLoggedIn: boolean }>;
@@ -211,9 +228,36 @@ function clearStoredToken(): void {
   try { localStorage.removeItem(TOKEN_STORAGE_KEY); } catch { /* idem */ }
 }
 
+const ACCOUNT_STORAGE_KEY = 'scriptor-drive-account-v1';
+
+/** Conta lembrada neste aparelho (foto/nome/e-mail), ou null. */
+export function readStoredDriveAccount(): DriveAccount | null {
+  try {
+    const raw = localStorage.getItem(ACCOUNT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<DriveAccount>;
+    const account: DriveAccount = {
+      name: parsed.name ?? null,
+      email: parsed.email ?? null,
+      picture: parsed.picture ?? null,
+    };
+    return account.name || account.email ? account : null;
+  } catch {
+    return null;
+  }
+}
+
+function storeDriveAccount(account: DriveAccount | null): void {
+  try {
+    if (account) localStorage.setItem(ACCOUNT_STORAGE_KEY, JSON.stringify(account));
+    else localStorage.removeItem(ACCOUNT_STORAGE_KEY);
+  } catch { /* sem persistência neste aparelho */ }
+}
+
 export class GoogleDriveClient {
   private token: string | null = null;
   private folderId: string | null = null;
+  private accountInfo: DriveAccount | null = readStoredDriveAccount();
 
   constructor(private clientId: string) {
     // Sessão lembrada: token ainda válido volta sem pedir login.
@@ -222,6 +266,39 @@ export class GoogleDriveClient {
 
   get connected(): boolean {
     return this.token !== null;
+  }
+
+  /** Foto, nome e e-mail da conta conectada (quando conhecidos). */
+  get account(): DriveAccount | null {
+    return this.accountInfo;
+  }
+
+  private saveAccount(account: DriveAccount | null): void {
+    if (!account || (!account.name && !account.email)) return;
+    this.accountInfo = account;
+    storeDriveAccount(account);
+  }
+
+  /** Busca foto/nome/e-mail no userinfo do Google (melhor esforço). */
+  private async fetchAccount(): Promise<boolean> {
+    if (!this.token) return false;
+    try {
+      const response = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+        headers: { Authorization: `Bearer ${this.token}` },
+      });
+      if (!response.ok) return false;
+      const data = (await response.json()) as {
+        name?: string; email?: string; picture?: string;
+      };
+      this.saveAccount({
+        name: data.name ?? null,
+        email: data.email ?? null,
+        picture: data.picture ?? null,
+      });
+      return this.accountInfo !== null;
+    } catch {
+      return false;
+    }
   }
 
   private saveToken(token: string, expiresAt?: number): void {
@@ -236,10 +313,26 @@ export class GoogleDriveClient {
    * login/consentimento quando necessário.
    */
   async connect(interactive = true): Promise<boolean> {
-    if (this.token) return true;
+    if (this.token) {
+      if (!this.accountInfo) {
+        // Token antigo, sem os escopos de identidade: tenta o userinfo;
+        // se não der e a pessoa pediu para conectar, refaz o login uma
+        // vez para o Google pedir o consentimento dos novos escopos.
+        const ok = await this.fetchAccount();
+        if (!ok && interactive) {
+          this.token = null;
+          clearStoredToken();
+        } else {
+          return true;
+        }
+      } else {
+        return true;
+      }
+    }
     const stored = readStoredToken();
     if (stored) {
       this.token = stored.token;
+      if (!this.accountInfo) void this.fetchAccount();
       return true;
     }
     const socialLogin = window.Capacitor?.Plugins?.SocialLogin;
@@ -251,12 +344,13 @@ export class GoogleDriveClient {
       const silent = await this.nativeSilentToken(socialLogin);
       if (silent) {
         this.saveToken(silent);
+        if (!this.accountInfo) void this.fetchAccount();
         return true;
       }
       if (!interactive) return false;
       const login = await socialLogin.login({
         provider: 'google',
-        options: { scopes: [DRIVE_SCOPE] },
+        options: { scopes: GOOGLE_SCOPES },
       });
       const access = login.result?.accessToken;
       if (!access?.token) {
@@ -266,6 +360,15 @@ export class GoogleDriveClient {
       }
       const expiresAt = access.expires ? Date.parse(access.expires) : NaN;
       this.saveToken(access.token, Number.isNaN(expiresAt) ? undefined : expiresAt);
+      const profile = login.result?.profile;
+      if (profile) {
+        this.saveAccount({
+          name: profile.name ?? null,
+          email: profile.email ?? null,
+          picture: profile.imageUrl ?? null,
+        });
+      }
+      if (!this.accountInfo) await this.fetchAccount();
       return true;
     }
     if (isNativeApp()) {
@@ -275,6 +378,7 @@ export class GoogleDriveClient {
     try {
       const { token, expiresIn } = await this.webToken(interactive);
       this.saveToken(token, Date.now() + (expiresIn ?? 3600) * 1000);
+      if (!this.accountInfo) await this.fetchAccount();
       return true;
     } catch (error) {
       if (!interactive) return false;
@@ -298,7 +402,7 @@ export class GoogleDriveClient {
       if (socialLogin.refresh) {
         await socialLogin.refresh({
           provider: 'google',
-          options: { scopes: [DRIVE_SCOPE] },
+          options: { scopes: GOOGLE_SCOPES },
         });
         const second = await socialLogin.getAuthorizationCode({ provider: 'google' });
         return second.accessToken ?? null;
@@ -316,7 +420,7 @@ export class GoogleDriveClient {
     return new Promise((resolve, reject) => {
       const client = oauth2.initTokenClient({
         client_id: this.clientId,
-        scope: DRIVE_SCOPE,
+        scope: GOOGLE_SCOPES.join(' '),
         callback: (response) => {
           if (response.access_token) {
             resolve({ token: response.access_token, expiresIn: response.expires_in });
@@ -342,7 +446,9 @@ export class GoogleDriveClient {
     }
     this.token = null;
     this.folderId = null;
+    this.accountInfo = null;
     clearStoredToken();
+    storeDriveAccount(null);
   }
 
   private async request(path: string, init: RequestInit = {}, retried = false): Promise<Response> {

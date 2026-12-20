@@ -142,19 +142,27 @@ export function Sheet({
   onClose: () => void;
 }) {
   const drag = useDragClose(onClose);
+  const [closing, setClosing] = useState(false);
+  // Fechar pelo fundo/X/Escape sai animado; escolher um item fecha na
+  // hora (a ação pode abrir outra folha/modal em seguida).
+  const requestClose = () => {
+    if (closing) return;
+    setClosing(true);
+    window.setTimeout(onClose, 170);
+  };
   const anchor = useAnchoredStyle(true);
   useScrollLock();
   useEffect(() => {
     anchor.ref.current?.querySelector<HTMLElement>('.sheet-item, input, select, textarea, button')?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') requestClose();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onClose]);
   return (
-    <div className={`sheet-backdrop${anchor.anchored ? ' anchored' : ''}`} onClick={onClose} role="presentation">
+    <div className={`sheet-backdrop${anchor.anchored ? ' anchored' : ''}${closing ? ' closing' : ''}`} onClick={requestClose} role="presentation">
       <div
         className="sheet"
         role="dialog"
@@ -168,7 +176,7 @@ export function Sheet({
           <div className="sheet-handle" aria-hidden="true" />
           <div className="sheet-head">
             <div className="sheet-title">{title}</div>
-            <button className="mini-btn" aria-label="Fechar" data-tooltip="Fechar" onClick={onClose}>
+            <button className="mini-btn" aria-label="Fechar" data-tooltip="Fechar" onClick={requestClose}>
               <X size={19} strokeWidth={1.9} aria-hidden="true" />
             </button>
           </div>
@@ -212,16 +220,23 @@ export function Modal({
   locked?: boolean;
 }) {
   const drag = useDragClose(onClose);
+  const [closing, setClosing] = useState(false);
+  const requestClose = () => {
+    if (closing || locked) return;
+    setClosing(true);
+    window.setTimeout(onClose, 170);
+  };
   useScrollLock();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !locked) onClose();
+      if (e.key === 'Escape' && !locked) requestClose();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onClose, locked]);
   return (
-    <div className="modal-backdrop" onClick={locked ? undefined : onClose} role="presentation">
+    <div className={`modal-backdrop${closing ? ' closing' : ''}`} onClick={locked ? undefined : requestClose} role="presentation">
       <div
         className="modal"
         role="dialog"
@@ -236,7 +251,7 @@ export function Modal({
           <div className="modal-head">
             <h2 style={{ fontSize: 20 }}>{title}</h2>
             <button className="mini-btn" aria-label="Fechar" data-tooltip="Fechar"
-              disabled={locked} onClick={onClose}>
+              disabled={locked} onClick={requestClose}>
               <X size={19} strokeWidth={1.9} aria-hidden="true" />
             </button>
           </div>

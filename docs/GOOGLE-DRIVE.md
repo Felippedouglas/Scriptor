@@ -26,7 +26,10 @@ código-fonte.
 
 - Cada pessoa conecta a **própria conta Google** e autoriza a permissão
   mínima `drive.file`: o Scriptor só enxerga os arquivos que ele mesmo
-  criou no Drive dela, nada além disso.
+  criou no Drive dela, nada além disso. Também pede `openid profile
+  email`, só para mostrar foto, nome e e-mail da conta conectada nas
+  Configurações (escopos não sensíveis; quem já tinha conectado pode
+  precisar confirmar o consentimento uma vez ao reconectar).
 - Os backups ficam na pasta **Scriptor** do Drive, um arquivo JSON
   versionado por livro (mesmo formato do backup manual, com capa), com
   nome estável `scriptor-<id-do-livro>.json`.
@@ -86,8 +89,9 @@ Em **APIs e serviços → Tela de consentimento OAuth** (em contas novas:
 - Tipo de usuário: **Externo**.
 - Nome do aplicativo: **Scriptor — Estúdio de Escrita**.
 - E-mail de suporte e de contato: o seu.
-- Escopos: adicione apenas
-  `https://www.googleapis.com/auth/drive.file`.
+- Escopos: adicione
+  `https://www.googleapis.com/auth/drive.file` e os de identidade
+  `openid`, `profile` e `email` (foto/nome/e-mail nas Configurações).
 - Enquanto o app estiver em modo de **teste**, adicione os e-mails das
   pessoas que vão testar em **Usuários de teste** — só elas conseguem
   conectar. Para abrir ao público, envie o app para verificação do
@@ -125,8 +129,8 @@ Ainda em **Credenciais → Criar credenciais → ID do cliente OAuth**:
     SHA-1 da variante `debug`.
   - **Release das releases do GitHub**: o APK publicado é assinado com
     a chave de debug gerada na automação. Para obter o SHA-1 dela,
-    baixe o `Scriptor-0.6.2-android.apk` da release e rode
-    `keytool -printcert -jarfile Scriptor-0.6.2-android.apk` (requer Java
+    baixe o `Scriptor-0.6.3-android.apk` da release e rode
+    `keytool -printcert -jarfile Scriptor-0.6.3-android.apk` (requer Java
     instalado), ou abra o APK no Android Studio. Atenção: se a chave
     de debug da automação mudar, o SHA-1 muda e precisa ser
     registrado de novo. Para distribuição séria, o ideal é assinar as
