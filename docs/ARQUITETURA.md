@@ -62,7 +62,7 @@ TypeScript reaproveita o que já existe e foi aprovado.
 - Releases automáticas via GitHub Actions
   (`.github/workflows/release.yml`): a cada atualização na branch `main`
   que toque no aplicativo (e também manualmente, via workflow_dispatch),
-  compila e cria/atualiza a release `v0.6.6` com o ZIP da versão web,
+  compila e cria/atualiza a release `v0.6.7` com o ZIP da versão web,
   os instaladores de Windows (NSIS), Linux (AppImage e .deb) e macOS
   (.dmg) via Tauri, e o APK de Android via Capacitor. O usuário final
   baixa direto da release, sem compilar nada.
@@ -78,6 +78,19 @@ TypeScript reaproveita o que já existe e foi aprovado.
   podem entrar depois; as primeiras releases podem sair sem assinatura,
   com o aviso explicado na documentação.
 
+## Atualização no computador
+
+- O instalador da atualização é baixado para o cache do aplicativo
+  (não para a pasta Downloads) e limpo ao abrir o aplicativo. Isso
+  vale da 0.6.6 em diante: um instalador baixado por uma versão
+  anterior pode ter ficado em Downloads e não é apagado pelo
+  aplicativo — pode ser excluído manualmente.
+- Na primeira abertura de uma versão nova, a casca desktop limpa o
+  cache do WebView (cache HTTP e service worker da versão anterior)
+  pelo lado nativo, antes de a janela ser criada, para o aplicativo
+  atualizado nunca abrir em tela vazia com a página antiga. Os livros
+  ficam no armazenamento local do WebView e não são tocados.
+
 ## Ordem de execução
 
 1. Criar o repositório e a estrutura do projeto (monorepo, núcleo web).
@@ -88,7 +101,7 @@ TypeScript reaproveita o que já existe e foi aprovado.
 5. Google Drive: login, backup, sincronização e conflitos.
 6. Cascas nativas: desktop (Tauri) e Android (Capacitor).
 7. CI de releases no GitHub Actions + documentação completa.
-8. Testes em cada plataforma e release pública (v0.6.6).
+8. Testes em cada plataforma e release pública (v0.6.7).
 
 ## O que depende de decisão do Felipe
 

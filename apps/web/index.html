@@ -20,6 +20,27 @@
       window.setTimeout(function () {
         var root = document.getElementById('root');
         if (!root || root.childElementCount > 0) return;
+        // Primeira vez: limpa service worker/caches e recarrega sozinho
+        // (cache de versão antiga não pode prender o aplicativo). Se
+        // mesmo assim não montar, mostra o aviso com botão abaixo.
+        try {
+          if (!sessionStorage.getItem('scriptor-recover-tried')) {
+            sessionStorage.setItem('scriptor-recover-tried', '1');
+            var jobs = [];
+            if ('serviceWorker' in navigator) {
+              jobs.push(navigator.serviceWorker.getRegistrations().then(function (regs) {
+                return Promise.all(regs.map(function (r) { return r.unregister(); }));
+              }).catch(function () {}));
+            }
+            if ('caches' in window) {
+              jobs.push(caches.keys().then(function (keys) {
+                return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+              }).catch(function () {}));
+            }
+            Promise.all(jobs).then(function () { window.location.reload(); });
+            return;
+          }
+        } catch (e) { /* sem sessionStorage: mostra o aviso */ }
         root.innerHTML =
           '<main style="font-family:Arial,sans-serif;background:#0b0e13;color:#ece7db;' +
           'min-height:100vh;display:flex;align-items:center;justify-content:center;margin:0">' +
@@ -44,7 +65,7 @@
           }
           Promise.all(jobs).then(done, done);
         };
-      }, 8000);
+      }, 6000);
     </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>

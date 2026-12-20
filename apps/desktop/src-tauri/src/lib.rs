@@ -442,8 +442,217 @@ async fn google_desktop_login(client_id: String, scope: String) -> Result<serde_
     .map_err(|e| e.to_string())?
 }
 
+/// Identificador do aplicativo (o mesmo do tauri.conf.json): define as
+/// pastas de dados/cache do perfil do WebView em cada sistema.
+const APP_IDENTIFIER: &str = "app.scriptor.estudio";
+
+/// Marcador da última versão que abriu neste aparelho. Fica na pasta de
+/// dados do aplicativo, fora do perfil do WebView.
+const VERSION_MARKER_FILE: &str = ".scriptor-version";
+
+/// Pastas de CACHE do perfil do WebView que podem ser apagadas sem
+/// tocar nos livros: cache HTTP, cache de código, service worker e
+/// CacheStorage. São elas que guardam a página da versão anterior e,
+/// depois de atualizar, servem um index antigo apontando para arquivos
+/// que não existem mais — a janela abre vazia e o código novo nem chega
+/// a rodar para se limpar (foi o que aconteceu na 0.6.6). Por isso a
+/// limpeza é nativa, antes de a janela existir.
+const WEBVIEW_CACHE_DIRS: &[&str] = &[
+    "Cache",
+    "Code Cache",
+    "GPUCache",
+    "DawnCache",
+    "ShaderCache",
+    "GrShaderCache",
+    "Service Worker",
+    "CacheStorage",
+    "ServiceWorkers",
+    "serviceworkers",
+    "WebKitCache",
+];
+
+/// Pastas que NUNCA são apagadas nem percorridas: é onde vivem os
+/// livros e a sessão (localStorage `scriptor-state-v1`, IndexedDB,
+/// cookies). Apagar qualquer uma destas apagaria os livros da pessoa.
+const WEBVIEW_PROTECTED_DIRS: &[&str] = &[
+    "Local Storage",
+    "LocalStorage",
+    "localstorage",
+    "IndexedDB",
+    "indexeddb",
+    "databases",
+    "Session Storage",
+    "Network",
+];
+
+fn env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+/// (pasta de dados do aplicativo, raízes do perfil do WebView) por
+/// sistema, calculadas sem depender do Tauri para a limpeza rodar
+/// antes de qualquer janela/WebView ser criado.
+///
+/// - Windows (WebView2): perfil em
+///   `%LOCALAPPDATA%\app.scriptor.estudio\EBWebView\Default`, com os
+///   livros em `Default\Local Storage` e o cache em `Default\Cache`,
+///   `Default\Code Cache`, `Default\Service Worker` etc.
+/// - macOS (WKWebView): dados em `~/Library/WebKit/app.scriptor.estudio`
+///   (livros em `WebsiteData/LocalStorage`), cache também em
+///   `~/Library/Caches/app.scriptor.estudio`.
+/// - Linux (WebKitGTK): dados em `~/.local/share/app.scriptor.estudio`
+///   (livros em `localstorage`), cache em
+///   `~/.cache/app.scriptor.estudio`.
+fn webview_profile_roots() -> Option<(PathBuf, Vec<PathBuf>)> {
+    #[cfg(target_os = "windows")]
+    {
+        let data = env_path("LOCALAPPDATA")?.join(APP_IDENTIFIER);
+        let profile = data.join("EBWebView");
+        Some((data, vec![profile]))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let home = env_path("HOME")?;
+        let data = home
+            .join("Library")
+            .join("Application Support")
+            .join(APP_IDENTIFIER);
+        let webkit = home.join("Library").join("WebKit").join(APP_IDENTIFIER);
+        let cache = home.join("Library").join("Caches").join(APP_IDENTIFIER);
+        Some((data, vec![webkit, cache]))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let home = env_path("HOME")?;
+        let data_base = env_path("XDG_DATA_HOME")
+            .unwrap_or_else(|| home.join(".local").join("share"));
+        let cache_base =
+            env_path("XDG_CACHE_HOME").unwrap_or_else(|| home.join(".cache"));
+        let data = data_base.join(APP_IDENTIFIER);
+        let cache = cache_base.join(APP_IDENTIFIER);
+        Some((data.clone(), vec![data, cache]))
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        None
+    }
+}
+
+/// Apaga as pastas de cache conhecidas dentro de `root`, descendo no
+/// máximo 5 níveis (o macOS guarda os dados em subpastas com hash) e
+/// sem entrar nas pastas protegidas. Devolve `false` se algo que
+/// existia não pôde ser apagado (ex.: arquivo travado), para a
+/// limpeza ser tentada de novo na próxima abertura.
+fn clear_webview_caches_in(root: &Path, depth: usize) -> bool {
+    if depth == 0 || !root.is_dir() {
+        return true;
+    }
+    let mut all_ok = true;
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(_) => return true,
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if WEBVIEW_PROTECTED_DIRS.contains(&name.as_str()) {
+            continue;
+        }
+        if WEBVIEW_CACHE_DIRS.contains(&name.as_str()) {
+            if std::fs::remove_dir_all(&path).is_err() && path.exists() {
+                all_ok = false;
+            }
+            continue;
+        }
+        if !clear_webview_caches_in(&path, depth - 1) {
+            all_ok = false;
+        }
+    }
+    all_ok
+}
+
+/// Na primeira abertura de uma versão nova, limpa o cache do WebView
+/// (nunca os livros) antes de a janela ser criada, para o aplicativo
+/// atualizado nunca abrir com a página da versão anterior. O marcador
+/// de versão só é gravado se a limpeza concluir; se falhar, a próxima
+/// abertura tenta de novo.
+fn prepare_webview_for_current_version() {
+    let Some((data_dir, roots)) = webview_profile_roots() else {
+        return;
+    };
+    let marker = data_dir.join(VERSION_MARKER_FILE);
+    let current = env!("CARGO_PKG_VERSION");
+    if std::fs::read_to_string(&marker)
+        .map(|saved| saved.trim() == current)
+        .unwrap_or(false)
+    {
+        return;
+    }
+    let mut all_ok = true;
+    for root in &roots {
+        if !clear_webview_caches_in(root, 5) {
+            all_ok = false;
+        }
+    }
+    if all_ok {
+        let _ = std::fs::create_dir_all(&data_dir);
+        let _ = std::fs::write(&marker, current);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_e_livros_nunca_se_misturam() {
+        for protected in WEBVIEW_PROTECTED_DIRS {
+            assert!(
+                !WEBVIEW_CACHE_DIRS.contains(protected),
+                "{protected} está nas duas listas"
+            );
+        }
+        assert!(WEBVIEW_CACHE_DIRS.contains(&"Service Worker"));
+        assert!(WEBVIEW_PROTECTED_DIRS.contains(&"Local Storage"));
+    }
+
+    #[test]
+    fn limpa_cache_da_versao_anterior_e_preserva_livros() {
+        let base = std::env::temp_dir().join(format!(
+            "scriptor-webview-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let profile = base.join("EBWebView").join("Default");
+        // Livros: localStorage com o estado do aplicativo.
+        let books = profile.join("Local Storage").join("leveldb");
+        std::fs::create_dir_all(&books).unwrap();
+        std::fs::write(books.join("000003.log"), "scriptor-state-v1 livros").unwrap();
+        // Cache da versão anterior: index antigo + service worker.
+        for dir in ["Cache", "Code Cache", "Service Worker"] {
+            let cache = profile.join(dir);
+            std::fs::create_dir_all(&cache).unwrap();
+            std::fs::write(cache.join("index-antigo"), "velho").unwrap();
+        }
+        assert!(clear_webview_caches_in(&base.join("EBWebView"), 5));
+        assert!(books.join("000003.log").exists(), "livros apagados!");
+        for dir in ["Cache", "Code Cache", "Service Worker"] {
+            assert!(!profile.join(dir).exists(), "{dir} não foi limpo");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Antes de qualquer janela: se a versão mudou, o cache do WebView
+    // da versão anterior é limpo pelo lado nativo (os livros ficam).
+    prepare_webview_for_current_version();
     tauri::Builder::default()
         .manage(DownloadState(Arc::new(AtomicBool::new(false))))
         .setup(|app| {

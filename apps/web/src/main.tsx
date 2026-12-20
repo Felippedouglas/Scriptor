@@ -41,14 +41,26 @@ createRoot(document.getElementById('root')!).render(
 // apaga os caches (os livros ficam no armazenamento local, intactos).
 if ('serviceWorker' in navigator) {
   if (native || desktopShell) {
-    void navigator.serviceWorker.getRegistrations()
-      .then((regs) => Promise.all(regs.map((r) => r.unregister())))
-      .catch(() => undefined);
-    if ('caches' in window) {
-      void caches.keys()
-        .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
-        .catch(() => undefined);
-    }
+    // Casca instalada nunca tem service worker. Se um antigo ainda
+    // controlava esta página, desregistra, apaga os caches e recarrega
+    // uma única vez para os arquivos novos carregarem sem o cache
+    // antigo no caminho (a limpeza principal é nativa, no desktop).
+    void (async () => {
+      try {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        const hadController = Boolean(navigator.serviceWorker.controller);
+        await Promise.all(regs.map((r) => r.unregister()));
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map((k) => caches.delete(k)));
+        }
+        const flag = 'scriptor-sw-cleaned';
+        if ((regs.length > 0 || hadController) && !sessionStorage.getItem(flag)) {
+          sessionStorage.setItem(flag, '1');
+          window.location.reload();
+        }
+      } catch { /* sem service worker acessível: segue normal */ }
+    })();
   } else if (import.meta.env.PROD) {
     window.addEventListener('load', () => {
       navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => undefined);
