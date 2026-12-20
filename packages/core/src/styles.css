@@ -857,12 +857,12 @@ img { max-width: 100%; }
   object-fit: cover; background: var(--surface-2);
 }
 .account-avatar.small { width: 30px; height: 30px; }
-.account-initial {
+.account-generic {
   width: 40px; height: 40px; border-radius: 50%; flex: none;
   display: inline-flex; align-items: center; justify-content: center;
   background: var(--accent-soft); color: var(--accent);
-  font-weight: 700; font-size: 17px;
 }
+.account-generic.small { width: 30px; height: 30px; background: transparent; color: inherit; }
 
 @media (prefers-reduced-motion: reduce) {
   .page, .tab-enter, .editor-pane:not([hidden]), .book-grid .book-card,

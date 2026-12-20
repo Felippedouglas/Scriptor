@@ -44,9 +44,10 @@ describe('conta do Google Drive (0.6.3)', () => {
     expect(readStoredDriveAccount()).toBeNull();
   });
 
-  it('configurações mostram foto/inicial, nome e e-mail', () => {
+  it('configurações mostram foto ou ícone genérico, nome e e-mail', () => {
     expect(app).toContain('account-avatar');
-    expect(app).toContain('account-initial');
+    expect(app).toContain('account-generic');
+    expect(app).toContain('onError');
     expect(app).toContain('driveAccount?.email');
   });
 });

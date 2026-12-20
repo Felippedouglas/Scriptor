@@ -44,6 +44,25 @@ const STATUS_LABELS: Record<SceneStatus, string> = { ideia: 'Ideia', rascunho: '
 const STATUS_OPTIONS: SceneStatus[] = ['ideia', 'rascunho', 'revisao', 'pronto'];
 const INDENT_LABELS: Record<IndentSize, string> = { nenhum: 'Sem recuo', pequeno: 'Pequeno', medio: 'Médio', grande: 'Grande' };
 
+/**
+ * Foto da conta do Drive; sem foto (ou se a imagem falhar ao carregar,
+ * ex.: conta sem foto devolve URL inválida), mostra o ícone genérico
+ * de usuário no mesmo círculo — nunca um espaço vazio.
+ */
+function AccountAvatar({ picture, small }: { picture?: string | null; small?: boolean }) {
+  const [failed, setFailed] = useState(false);
+  const src = picture?.trim();
+  if (src && !failed) {
+    return <img className={small ? 'account-avatar small' : 'account-avatar'} src={src} alt=""
+      referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
+  }
+  return (
+    <span className={small ? 'account-generic small' : 'account-generic'} aria-hidden="true">
+      <User size={small ? 19 : 22} strokeWidth={2} />
+    </span>
+  );
+}
+
 export function App({ storage }: { storage?: StorageAdapter }) {
   const adapter = useMemo(() => storage ?? new LocalStorageAdapter(), [storage]);
   const [state, setState] = useState<AppState>(() => adapter.load());
@@ -803,11 +822,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
         </div>
 
         <div className="group-label">Conta e Google Drive</div>
-        {row(driveAccount?.picture
-            ? <img className="account-avatar" src={driveAccount.picture} alt="" referrerPolicy="no-referrer" />
-            : driveAccount && (driveAccount.name || driveAccount.email)
-              ? <span className="account-initial" aria-hidden="true">{(driveAccount.name ?? driveAccount.email ?? '?').trim().charAt(0).toUpperCase()}</span>
-              : <User size={19} strokeWidth={2} />,
+        {row(<AccountAvatar picture={driveAccount?.picture} />,
           driveAccount?.name ?? 'Google Drive',
           !driveClientId
             ? 'Sincronização indisponível nesta instalação. O backup local continua ativo.'
@@ -884,9 +899,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
               <div className="eyebrow">SCRIPTOR</div>
               <button className="icon-btn bordered" aria-label="Configurações e conta" data-tooltip="Configurações"
                 onClick={() => setView({ kind: 'settings' })}>
-                {driveAccount?.picture
-                  ? <img className="account-avatar small" src={driveAccount.picture} alt="" referrerPolicy="no-referrer" />
-                  : <User size={19} strokeWidth={2} aria-hidden="true" />}
+                <AccountAvatar picture={driveAccount?.picture} small />
               </button>
             </div>
             <h1 className="library-title">Biblioteca</h1>

@@ -463,8 +463,14 @@ export class GoogleDriveClient {
       }
       return { token: result.accessToken, expiresIn: result.expiresIn };
     } catch (error) {
-      // O comando Rust já devolve mensagem clara e acionável.
-      throw error instanceof Error ? error : new Error(String(error));
+      // O comando Rust já devolve mensagem clara e acionável; garante
+      // a dica do cadastro do redirect (causa do redirect_uri_mismatch).
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(message.includes('redirect')
+        ? message
+        : `${message} Se o Google mostrou erro de redirecionamento (redirect_uri_mismatch), ` +
+          `cadastre ${GOOGLE_DESKTOP_REDIRECT_URI} nos URIs de redirecionamento autorizados ` +
+          'do cliente OAuth Web (ver docs/GOOGLE-DRIVE.md) e tente de novo.');
     }
   }
 
