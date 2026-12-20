@@ -1,0 +1,226 @@
+name: Scriptor CI, Release e Pages
+'on':
+  push:
+    branches:
+    - main
+  pull_request: null
+  workflow_dispatch: null
+permissions:
+  contents: read
+concurrency:
+  group: release-v0.1.0
+  cancel-in-progress: false
+jobs:
+  web:
+    name: Versão web (ZIP)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24
+        cache: npm
+    - run: npm ci
+    - run: npm test
+    - run: npm run build
+    - name: Compactar o PWA
+      run: 'mkdir -p release-assets
+
+        cd apps/web/dist
+
+        zip -r ../../../release-assets/Scriptor-web.zip .
+
+        '
+    - uses: actions/upload-artifact@v4
+      with:
+        name: release-web
+        path: release-assets/
+        if-no-files-found: error
+    if: github.event_name != 'pull_request'
+  desktop:
+    name: Desktop (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - platform: windows-latest
+          bundles: nsis
+          args: ''
+          rust-targets: ''
+        - platform: ubuntu-22.04
+          bundles: appimage,deb
+          args: ''
+          rust-targets: ''
+        - platform: macos-latest
+          bundles: dmg
+          args: --target universal-apple-darwin
+          rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+    runs-on: ${{ matrix.platform }}
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24
+        cache: npm
+    - name: Dependências do Tauri no Linux
+      if: matrix.platform == 'ubuntu-22.04'
+      run: "sudo apt-get update\nsudo apt-get install -y libwebkit2gtk-4.1-dev build-essential\
+        \ \\\n  curl wget file libxdo-dev libssl-dev \\\n  libayatana-appindicator3-dev\
+        \ librsvg2-dev patchelf\n"
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: ${{ matrix.rust-targets }}
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: apps/desktop/src-tauri
+    - run: npm ci
+    - name: Gerar ícones do desktop a partir do SVG
+      run: npm run icons:desktop
+    - name: Compilar e gerar instaladores (Tauri)
+      working-directory: apps/desktop
+      run: npm --prefix ../.. run tauri --workspace=@scriptor/desktop -- build --bundles
+        ${{ matrix.bundles }} ${{ matrix.args }}
+    - name: Separar os instaladores com nome final
+      shell: bash
+      run: "mkdir -p release-assets\nbundle=$(find apps/desktop/src-tauri/target -type\
+        \ d -name bundle | head -n 1)\necho \"Pasta de instaladores: $bundle\"\ncase\
+        \ \"$RUNNER_OS\" in\n  Windows)\n    cp \"$bundle\"/nsis/*-setup.exe release-assets/Scriptor-windows-setup.exe\n\
+        \    ;;\n  Linux)\n    cp \"$bundle\"/appimage/*.AppImage release-assets/Scriptor-linux.AppImage\n\
+        \    cp \"$bundle\"/deb/*.deb release-assets/Scriptor-linux.deb\n    ;;\n\
+        \  macOS)\n    cp \"$bundle\"/dmg/*.dmg release-assets/Scriptor-macos.dmg\n\
+        \    ;;\nesac\nls -la release-assets\n"
+    - uses: actions/upload-artifact@v4
+      with:
+        name: release-desktop-${{ matrix.platform }}
+        path: release-assets/
+        if-no-files-found: error
+    if: github.event_name != 'pull_request'
+  android:
+    name: Android (APK)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24
+        cache: npm
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '21'
+    - uses: android-actions/setup-android@v3
+    - name: Instalar plataforma Android 37 e aceitar licenças
+      run: 'yes | sdkmanager --licenses > /dev/null || true
+
+        sdkmanager "platforms;android-37"
+
+        '
+    - run: npm ci
+    - run: npm run build
+    - name: Gerar ícones do Android a partir do SVG
+      run: npm run icons:android
+    - name: Sincronizar o projeto Android (Capacitor)
+      working-directory: apps/mobile
+      run: npx cap sync android
+    - uses: gradle/actions/setup-gradle@v4
+      with:
+        gradle-version: 9.8.2
+    - name: Gerar o Gradle Wrapper
+      working-directory: apps/mobile/android
+      run: gradle wrapper --gradle-version 9.8.2
+    - name: Compilar o APK
+      working-directory: apps/mobile/android
+      run: ./gradlew assembleDebug
+    - name: Separar o APK com nome final
+      run: "mkdir -p release-assets\ncp apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk\
+        \ \\\n  release-assets/Scriptor-android.apk\nls -la release-assets\n"
+    - uses: actions/upload-artifact@v4
+      with:
+        name: release-android
+        path: release-assets/
+        if-no-files-found: error
+    if: github.event_name != 'pull_request'
+  publish:
+    name: Publicar release v0.1.0
+    needs:
+    - web
+    - desktop
+    - android
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        path: release-assets
+        merge-multiple: true
+    - name: Listar arquivos da release
+      run: ls -la release-assets
+    - uses: softprops/action-gh-release@v2
+      with:
+        tag_name: v0.1.0
+        name: Scriptor v0.1.0
+        fail_on_unmatched_files: true
+        files: release-assets/*
+        body: "**Scriptor — Estúdio de Escrita**: aplicativo para escrever\nlivros,\
+          \ com biblioteca, estrutura de partes, capítulos e\ncenas, editor, fichas\
+          \ de personagens e locais, linha do\ntempo, salvamento automático e backup\
+          \ em JSON. Os livros\nficam salvos no próprio aparelho.\n\n## Qual arquivo\
+          \ baixar\n\n- **Windows** — `Scriptor-windows-setup.exe`: execute o\n  instalador.\
+          \ Se o Windows mostrar o aviso de editor\n  desconhecido (\"O Windows protegeu\
+          \ o seu PC\"), clique em\n  **Mais informações** e depois em **Executar\
+          \ assim mesmo**\n  (o instalador ainda não tem assinatura digital).\n- **Linux**\
+          \ — `Scriptor-linux.AppImage` (dê permissão de\n  execução e abra, sem instalar)\
+          \ ou `Scriptor-linux.deb`\n  (Debian/Ubuntu).\n- **macOS** — `Scriptor-macos.dmg`:\
+          \ abra e arraste o Scriptor\n  para Aplicativos. Na primeira abertura, se\
+          \ o macOS\n  bloquear, clique com o botão direito no aplicativo e\n  escolha\
+          \ **Abrir**.\n- **Android** — `Scriptor-android.apk`: abra o arquivo no\n\
+          \  celular e permita a instalação de aplicativos de fora da\n  loja quando\
+          \ o Android pedir.\n- **Navegador** — `Scriptor-web.zip`: versão web (PWA)\
+          \ para\n  hospedar em qualquer site estático. Também é possível usar\n \
+          \ direto pelo GitHub Pages deste repositório e instalar pelo\n  navegador,\
+          \ com uso offline depois da primeira visita.\n\nEm desenvolvimento: backup/sincronização\
+          \ no Google Drive e\nexportação em PDF, EPUB e DOCX.\n"
+    if: github.event_name != 'pull_request'
+  deploy:
+    name: Publicar PWA
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24
+        cache: npm
+    - run: npm ci
+    - name: Build web com base do GitHub Pages
+      run: npm run build
+      env:
+        VITE_BASE: /Scriptor/
+    - uses: actions/configure-pages@v5
+      with:
+        enablement: true
+    - uses: actions/upload-pages-artifact@v3
+      with:
+        path: apps/web/dist
+    - id: deployment
+      uses: actions/deploy-pages@v4
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+  test-build:
+    name: Testes e build web
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24
+        cache: npm
+    - run: npm ci
+    - run: npm test
+    - run: npm run build
