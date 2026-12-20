@@ -182,7 +182,6 @@ jobs:
           \ direto pelo GitHub Pages deste repositório e instalar pelo\n  navegador,\
           \ com uso offline depois da primeira visita.\n\nEm desenvolvimento: backup/sincronização\
           \ no Google Drive e\nexportação em PDF, EPUB e DOCX.\n"
-    if: github.event_name != 'pull_request'
   deploy:
     name: Publicar PWA
     runs-on: ubuntu-latest
