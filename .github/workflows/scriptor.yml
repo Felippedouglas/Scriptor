@@ -8,11 +8,11 @@ name: Scriptor CI, Release e Pages
 permissions:
   contents: read
 concurrency:
-  group: release-v0.6.6
+  group: release-v0.6.7
   cancel-in-progress: false
 env:
   VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
-  SCRIPTOR_VERSION: '0.6.6'
+  SCRIPTOR_VERSION: '0.6.7'
 jobs:
   web:
     name: Versão web (ZIP)
@@ -151,7 +151,7 @@ jobs:
         if-no-files-found: error
     if: github.event_name != 'pull_request'
   publish:
-    name: Publicar release v0.6.6
+    name: Publicar release v0.6.7
     needs:
     - web
     - desktop
@@ -170,29 +170,29 @@ jobs:
       run: ls -la release-assets
     - uses: softprops/action-gh-release@v2
       with:
-        tag_name: v0.6.6
-        name: Scriptor v0.6.6
+        tag_name: v0.6.7
+        name: Scriptor v0.6.7
         fail_on_unmatched_files: true
         files: release-assets/*
         body: "**Scriptor — Estúdio de Escrita**: aplicativo para escrever\nlivros,\
           \ com biblioteca, estrutura de partes, capítulos e\ncenas, editor, fichas\
           \ de personagens e locais, linha do\ntempo, salvamento automático e backup\
-          \ em JSON. Os livros\nficam salvos no próprio aparelho.\n\n## Novidades da 0.6.6
+          \ em JSON. Os livros\nficam salvos no próprio aparelho.\n\n## Novidades da 0.6.7
 
-- Correção: o aplicativo de computador não abre mais em tela vazia depois de atualizar.\n- Atualização no computador baixa o instalador para o cache do aplicativo, sem deixar arquivos na pasta Downloads.\n- Capa ocupando a página inteira no PDF e sem deformação nos outros formatos.\n- Exportação com indicação de espera e opção de abrir o arquivo ao concluir.\n- Biblioteca com Novo livro à esquerda e configurações à direita.
+- Correção definitiva: o aplicativo de computador limpa o cache da versão anterior ao atualizar e abre normalmente, com os livros — sem tela vazia e sem precisar desinstalar.
 
 ## Qual arquivo\
-          \ baixar\n\n- **Windows** — `Scriptor-0.6.6-windows-setup.exe`: execute o\n  instalador.\
+          \ baixar\n\n- **Windows** — `Scriptor-0.6.7-windows-setup.exe`: execute o\n  instalador.\
           \ Se o Windows mostrar o aviso de editor\n  desconhecido (\"O Windows protegeu\
           \ o seu PC\"), clique em\n  **Mais informações** e depois em **Executar\
           \ assim mesmo**\n  (o instalador ainda não tem assinatura digital).\n- **Linux**\
-          \ — `Scriptor-0.6.6-linux.AppImage` (dê permissão de\n  execução e abra, sem instalar)\
-          \ ou `Scriptor-0.6.6-linux.deb`\n  (Debian/Ubuntu).\n- **macOS** — `Scriptor-0.6.6-macos.dmg`:\
+          \ — `Scriptor-0.6.7-linux.AppImage` (dê permissão de\n  execução e abra, sem instalar)\
+          \ ou `Scriptor-0.6.7-linux.deb`\n  (Debian/Ubuntu).\n- **macOS** — `Scriptor-0.6.7-macos.dmg`:\
           \ abra e arraste o Scriptor\n  para Aplicativos. Na primeira abertura, se\
           \ o macOS\n  bloquear, clique com o botão direito no aplicativo e\n  escolha\
-          \ **Abrir**.\n- **Android** — `Scriptor-0.6.6-android.apk`: abra o arquivo no\n\
+          \ **Abrir**.\n- **Android** — `Scriptor-0.6.7-android.apk`: abra o arquivo no\n\
           \  celular e permita a instalação de aplicativos de fora da\n  loja quando\
-          \ o Android pedir.\n- **Navegador** — `Scriptor-0.6.6-web.zip`: versão web (PWA)\
+          \ o Android pedir.\n- **Navegador** — `Scriptor-0.6.7-web.zip`: versão web (PWA)\
           \ para\n  hospedar em qualquer site estático. Também é possível usar\n \
           \ direto pelo GitHub Pages deste repositório e instalar pelo\n  navegador,\
           \ com uso offline depois da primeira visita.\n\nEm desenvolvimento: backup/sincronização\
