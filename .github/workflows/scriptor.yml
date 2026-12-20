@@ -133,7 +133,7 @@ jobs:
     - name: Preparar assinatura estável do APK
       env:
         ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      run: echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/scriptor-release.p12"
+      run: printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/scriptor-release.p12"
     - name: Compilar o APK
       working-directory: apps/mobile/android
       env:
