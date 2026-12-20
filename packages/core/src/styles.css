@@ -805,3 +805,7 @@ img { max-width: 100%; }
 @media (prefers-reduced-motion: reduce) {
   .sheet, .modal, .sheet-backdrop, .modal-backdrop, .spin { animation: none !important; }
 }
+
+/* ===== 0.6.1: editor sempre montado (texto não some ao trocar de aba) ===== */
+.editor-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.editor-pane[hidden] { display: none; }

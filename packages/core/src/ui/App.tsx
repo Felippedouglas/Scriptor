@@ -1231,10 +1231,16 @@ function Workspace(props: WorkspaceProps) {
   const [cardQuery, setCardQuery] = useState('');
 
   useEffect(() => {
-    if (editorRef.current && scene) editorRef.current.innerHTML = scene.content || '<p></p>';
-    // Só recarrega ao trocar de cena; digitar não reinicia o cursor.
+    // Recarrega ao trocar de cena e ao voltar para a aba Editor. Só aplica
+    // se o conteúdo salvo difere do que está na tela: digitar salva o
+    // próprio innerHTML, então voltar de Fichas/Ferramentas não reinicia
+    // o cursor nem apaga o texto exibido.
+    const el = editorRef.current;
+    if (!el || !scene) return;
+    const html = scene.content || '<p></p>';
+    if (el.innerHTML !== html) el.innerHTML = html;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scene?.id]);
+  }, [scene?.id, props.tab]);
 
   const saveEditor = () => {
     if (!scene || !editorRef.current) return;
@@ -1817,9 +1823,14 @@ function Workspace(props: WorkspaceProps) {
           {props.tab === 'ferramentas' && <ToolsPanel {...props} renderCards={renderCards} scene={scene} />}
         </aside>
         <main className="main-panel">
-          {props.tab === 'fichas' ? renderCards()
-            : props.tab === 'ferramentas' ? <ToolsPanel {...props} renderCards={renderCards} scene={scene} />
-            : renderEditor()}
+          {/* O editor fica sempre montado (só oculto nas outras abas):
+              desmontar o contentEditable fazia o texto sumir da tela ao
+              voltar de Fichas/Ferramentas, embora continuasse salvo. */}
+          <div className="editor-pane" hidden={props.tab === 'fichas' || props.tab === 'ferramentas'}>
+            {renderEditor()}
+          </div>
+          {props.tab === 'fichas' && renderCards()}
+          {props.tab === 'ferramentas' && <ToolsPanel {...props} renderCards={renderCards} scene={scene} />}
         </main>
         <aside className="tools-panel">
           <ToolsPanel {...props} renderCards={renderCards} scene={scene} />
