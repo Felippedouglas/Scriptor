@@ -132,8 +132,11 @@ jobs:
       run: gradle wrapper --gradle-version 9.8.2
     - name: Preparar assinatura estável do APK
       env:
-        ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      run: printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/scriptor-release.p12"
+        KS1: ${{ secrets.ANDROID_KS_1 }}
+        KS2: ${{ secrets.ANDROID_KS_2 }}
+        KS3: ${{ secrets.ANDROID_KS_3 }}
+        KS4: ${{ secrets.ANDROID_KS_4 }}
+      run: printf '%s%s%s%s' "$KS1" "$KS2" "$KS3" "$KS4" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/scriptor-release.p12"
     - name: Compilar o APK
       working-directory: apps/mobile/android
       env:
