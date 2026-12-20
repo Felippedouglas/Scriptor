@@ -51,6 +51,24 @@ usa o login nativo do sistema. No desktop, o fluxo é o do navegador
 dentro da janela do Tauri; se o Google recusar esse contexto em alguma
 versão, o caminho garantido continua sendo o site/PWA e o Android.
 
+## Sessão lembrada (login persistente)
+
+Depois de conectar uma vez, o aplicativo lembra a conta neste aparelho:
+ao reabrir, a conexão é restaurada sem tela de login. O token de acesso
+do Google dura cerca de 1 hora e fica guardado só no armazenamento
+local do aplicativo; vencido, ele é renovado em silêncio (site/PWA:
+Google Identity Services sem tela; Android: sessão já autorizada no
+aparelho). Só quando a renovação silenciosa não é possível — por
+exemplo, acesso revogado ou troca de conta no navegador — a pessoa
+precisa tocar em **Conectar** de novo nas Configurações, onde a conta
+aparece como lembrada. **Desconectar** apaga o token guardado e esquece
+a conta neste aparelho. Nenhuma senha é guardada, e sem um servidor
+próprio o Google não emite token de renovação permanente para este
+fluxo — por isso a renovação silenciosa é o máximo de persistência
+possível em cada plataforma. Restaurar a sessão não sincroniza
+sozinho: a sincronização continua ao conectar manualmente, pelo botão
+**Sincronizar** ou pela sincronização automática opcional.
+
 ## Passo a passo para o dono do projeto (uma única vez)
 
 ### 1. Criar o projeto e ativar a API
@@ -107,8 +125,8 @@ Ainda em **Credenciais → Criar credenciais → ID do cliente OAuth**:
     SHA-1 da variante `debug`.
   - **Release das releases do GitHub**: o APK publicado é assinado com
     a chave de debug gerada na automação. Para obter o SHA-1 dela,
-    baixe o `Scriptor-0.5.0-android.apk` da release e rode
-    `keytool -printcert -jarfile Scriptor-0.5.0-android.apk` (requer Java
+    baixe o `Scriptor-0.6.0-android.apk` da release e rode
+    `keytool -printcert -jarfile Scriptor-0.6.0-android.apk` (requer Java
     instalado), ou abra o APK no Android Studio. Atenção: se a chave
     de debug da automação mudar, o SHA-1 muda e precisa ser
     registrado de novo. Para distribuição séria, o ideal é assinar as

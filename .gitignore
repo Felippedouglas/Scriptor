@@ -18,8 +18,15 @@ apps/desktop/src-tauri/gen/
 *.apk
 *.aab
 
-# Ícones gerados a partir do SVG (npm run icons:desktop / icons:android)
+# Ícones gerados a partir do logo (assets/logo.jpg.b64; npm run icons:*)
 apps/desktop/src-tauri/icons/
 apps/mobile/android/app/src/main/res/mipmap-*/ic_launcher*.png
 apps/mobile/android/app/src/main/res/drawable*/splash.png
 apps/mobile/android/gradle/wrapper/gradle-wrapper.jar
+
+assets/logo.png
+apps/web/public/icons/icon-192.png
+apps/web/public/icons/icon-512.png
+apps/web/public/icons/icon-maskable-512.png
+apps/web/public/icons/apple-touch-icon.png
+apps/web/public/icons/favicon-32.png

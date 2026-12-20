@@ -11,6 +11,9 @@ public class MainActivity extends BridgeActivity
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Plugin próprio de atualização (download do APK com progresso
+        // e abertura do instalador do sistema).
+        registerPlugin(ScriptorUpdatePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
     }

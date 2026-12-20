@@ -38,4 +38,8 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Atualização dentro do app: abrir o instalador do sistema com o
+         APK baixado. O Android pede a permissão à pessoa na primeira vez
+         e confirma cada instalação. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 </manifest>

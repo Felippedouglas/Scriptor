@@ -18,6 +18,14 @@ import { parseBackup, serializeBackup } from './backup';
  *   entra no login nativo; o client ID Android (pacote + SHA-1) existe só
  *   no Google Cloud Console. Sem client ID configurado, nada aqui é
  *   chamado e o app funciona normalmente offline.
+ * - Sessão persistente: o access token (curta duração, ~1h) fica no
+ *   armazenamento local do aparelho e, ao reabrir o app, a conexão é
+ *   restaurada sem tela de login — token ainda válido é reutilizado;
+ *   vencido, tenta renovação silenciosa (web: GIS com prompt 'none';
+ *   Android: sessão do plugin social). Só quando a renovação silenciosa
+ *   não é possível a pessoa precisa tocar em Conectar de novo. Nunca
+ *   guardamos senha nem refresh token (sem servidor próprio, o Google
+ *   não emite refresh token para este fluxo).
  */
 
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
@@ -39,7 +47,10 @@ declare global {
           initTokenClient(config: {
             client_id: string;
             scope: string;
-            callback: (response: { access_token?: string; error?: string }) => void;
+            callback: (response: {
+              access_token?: string; expires_in?: number; error?: string;
+            }) => void;
+            error_callback?: (error: { type?: string }) => void;
           }): { requestAccessToken(options?: { prompt?: string }): void };
           revoke(token: string, done?: () => void): void;
         };
@@ -56,8 +67,18 @@ declare global {
           login(options: {
             provider: 'google';
             options: { scopes: string[] };
-          }): Promise<{ result?: { accessToken?: { token?: string } | null } }>;
+          }): Promise<{
+            result?: { accessToken?: { token?: string; expires?: string } | null };
+          }>;
           logout(options: { provider: 'google' }): Promise<void>;
+          isLoggedIn?(options: { provider: 'google' }): Promise<{ isLoggedIn: boolean }>;
+          getAuthorizationCode?(options: {
+            provider: 'google';
+          }): Promise<{ accessToken?: string }>;
+          refresh?(options: {
+            provider: 'google';
+            options: { scopes: string[] };
+          }): Promise<void>;
         };
         SystemBars?: {
           setStyle(options: { style: 'DARK' | 'LIGHT' }): Promise<void>;
@@ -157,56 +178,157 @@ function loadGoogleIdentityServices(): Promise<void> {
   return gisPromise;
 }
 
+const TOKEN_STORAGE_KEY = 'scriptor-drive-token-v1';
+
+interface StoredToken {
+  token: string;
+  /** Instante de vencimento (ms desde a época). */
+  expiresAt: number;
+}
+
+function readStoredToken(): StoredToken | null {
+  try {
+    const raw = localStorage.getItem(TOKEN_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredToken;
+    // Margem de 60s para não usar token prestes a vencer.
+    if (!parsed.token || !parsed.expiresAt || parsed.expiresAt < Date.now() + 60_000) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function storeToken(token: string, expiresAt: number): void {
+  try {
+    localStorage.setItem(TOKEN_STORAGE_KEY, JSON.stringify({ token, expiresAt }));
+  } catch { /* sem persistência neste aparelho */ }
+}
+
+function clearStoredToken(): void {
+  try { localStorage.removeItem(TOKEN_STORAGE_KEY); } catch { /* idem */ }
+}
+
 export class GoogleDriveClient {
   private token: string | null = null;
   private folderId: string | null = null;
 
-  constructor(private clientId: string) {}
+  constructor(private clientId: string) {
+    // Sessão lembrada: token ainda válido volta sem pedir login.
+    this.token = readStoredToken()?.token ?? null;
+  }
 
   get connected(): boolean {
     return this.token !== null;
   }
 
+  private saveToken(token: string, expiresAt?: number): void {
+    this.token = token;
+    storeToken(token, expiresAt ?? Date.now() + 55 * 60_000);
+  }
+
   /**
-   * Pede o token ao Google (abre a tela de consentimento se preciso).
-   * No app nativo usa o login nativo (Credential Manager no Android);
-   * na web/PWA, o fluxo de token do Google Identity Services.
+   * Garante um token válido. Com interactive=false tenta só o caminho
+   * silencioso (restaurar a sessão ao abrir o app) e devolve false se
+   * não der — sem abrir tela nenhuma. Com interactive=true, abre o
+   * login/consentimento quando necessário.
    */
-  async connect(interactive = true): Promise<void> {
+  async connect(interactive = true): Promise<boolean> {
+    if (this.token) return true;
+    const stored = readStoredToken();
+    if (stored) {
+      this.token = stored.token;
+      return true;
+    }
     const socialLogin = window.Capacitor?.Plugins?.SocialLogin;
     if (isNativeApp() && socialLogin) {
       await socialLogin.initialize({
         google: { webClientId: this.clientId, mode: 'online' },
       });
+      // Renovação silenciosa pela sessão já autorizada no aparelho.
+      const silent = await this.nativeSilentToken(socialLogin);
+      if (silent) {
+        this.saveToken(silent);
+        return true;
+      }
+      if (!interactive) return false;
       const login = await socialLogin.login({
         provider: 'google',
         options: { scopes: [DRIVE_SCOPE] },
       });
-      const token = login.result?.accessToken?.token;
-      if (!token) {
+      const access = login.result?.accessToken;
+      if (!access?.token) {
         throw new Error(
           'O Google não liberou o acesso ao Drive. Confira a configuração do aplicativo no Google Cloud (ver docs/GOOGLE-DRIVE.md).',
         );
       }
-      this.token = token;
-      return;
+      const expiresAt = access.expires ? Date.parse(access.expires) : NaN;
+      this.saveToken(access.token, Number.isNaN(expiresAt) ? undefined : expiresAt);
+      return true;
     }
     if (isNativeApp()) {
+      if (!interactive) return false;
       throw new Error('Login do Google indisponível nesta instalação.');
     }
+    try {
+      const { token, expiresIn } = await this.webToken(interactive);
+      this.saveToken(token, Date.now() + (expiresIn ?? 3600) * 1000);
+      return true;
+    } catch (error) {
+      if (!interactive) return false;
+      throw error;
+    }
+  }
+
+  /** Token da sessão nativa já autorizada, sem abrir tela de login. */
+  private async nativeSilentToken(
+    socialLogin: NonNullable<NonNullable<Window['Capacitor']>['Plugins']>['SocialLogin'],
+  ): Promise<string | null> {
+    if (!socialLogin?.getAuthorizationCode) return null;
+    try {
+      if (socialLogin.isLoggedIn) {
+        const { isLoggedIn } = await socialLogin.isLoggedIn({ provider: 'google' });
+        if (!isLoggedIn) return null;
+      }
+      const first = await socialLogin.getAuthorizationCode({ provider: 'google' });
+      if (first.accessToken) return first.accessToken;
+      // Token vencido: o plugin renova e tentamos de novo uma vez.
+      if (socialLogin.refresh) {
+        await socialLogin.refresh({
+          provider: 'google',
+          options: { scopes: [DRIVE_SCOPE] },
+        });
+        const second = await socialLogin.getAuthorizationCode({ provider: 'google' });
+        return second.accessToken ?? null;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async webToken(interactive: boolean): Promise<{ token: string; expiresIn?: number }> {
     await loadGoogleIdentityServices();
     const oauth2 = window.google?.accounts.oauth2;
     if (!oauth2) throw new Error('Acesso ao Google indisponível neste navegador.');
-    this.token = await new Promise<string>((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       const client = oauth2.initTokenClient({
         client_id: this.clientId,
         scope: DRIVE_SCOPE,
         callback: (response) => {
-          if (response.access_token) resolve(response.access_token);
-          else reject(new Error('Acesso ao Google Drive não autorizado.'));
+          if (response.access_token) {
+            resolve({ token: response.access_token, expiresIn: response.expires_in });
+          } else {
+            reject(new Error('Acesso ao Google Drive não autorizado.'));
+          }
         },
+        error_callback: () => reject(new Error('Acesso ao Google Drive não autorizado.')),
       });
-      client.requestAccessToken(interactive ? {} : { prompt: '' });
+      // 'none' = renovação silenciosa: sem tela; se precisar de
+      // interação, o Google devolve erro e a pessoa toca em Conectar.
+      client.requestAccessToken(interactive ? {} : { prompt: 'none' });
     });
   }
 
@@ -220,16 +342,23 @@ export class GoogleDriveClient {
     }
     this.token = null;
     this.folderId = null;
+    clearStoredToken();
   }
 
-  private async request(path: string, init: RequestInit = {}): Promise<Response> {
+  private async request(path: string, init: RequestInit = {}, retried = false): Promise<Response> {
     if (!this.token) throw new Error('Google Drive não conectado.');
     const response = await fetch(path, {
       ...init,
       headers: { Authorization: `Bearer ${this.token}`, ...(init.headers ?? {}) },
     });
     if (response.status === 401) {
+      // Token vencido no meio do uso: renova em silêncio e repete uma vez.
+      const previous = this.token;
       this.token = null;
+      clearStoredToken();
+      if (!retried && (await this.connect(false).catch(() => false)) && this.token !== previous) {
+        return this.request(path, init, true);
+      }
       throw new Error('A sessão do Google Drive expirou. Conecte novamente.');
     }
     if (!response.ok) {

@@ -203,41 +203,104 @@ export function Modal({
   title,
   children,
   onClose,
+  locked = false,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
+  /** Durante uma operação (excluir, baixar): não fecha por fora/Escape/arrasto. */
+  locked?: boolean;
 }) {
   const drag = useDragClose(onClose);
   useScrollLock();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !locked) onClose();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, locked]);
   return (
-    <div className="modal-backdrop" onClick={onClose} role="presentation">
+    <div className="modal-backdrop" onClick={locked ? undefined : onClose} role="presentation">
       <div
         className="modal"
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        style={drag.style}
+        aria-busy={locked || undefined}
+        style={locked ? undefined : drag.style}
         onClick={(e) => e.stopPropagation()}
       >
-        <div {...drag.dragProps}>
+        <div {...(locked ? {} : drag.dragProps)}>
           <div className="sheet-handle modal-handle" aria-hidden="true" />
           <div className="modal-head">
             <h2 style={{ fontSize: 20 }}>{title}</h2>
-            <button className="mini-btn" aria-label="Fechar" data-tooltip="Fechar" onClick={onClose}>
+            <button className="mini-btn" aria-label="Fechar" data-tooltip="Fechar"
+              disabled={locked} onClick={onClose}>
               <X size={19} strokeWidth={1.9} aria-hidden="true" />
             </button>
           </div>
         </div>
         {children}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Mensagem inferior (toast): arrastar para a esquerda ou direita
+ * dispensa, saindo animada para o lado do arrasto. Arrasto curto
+ * volta ao lugar. Também some sozinha pelo tempo do chamador.
+ */
+export function Toast({ message, onDismiss }: { message: string; onDismiss: () => void }) {
+  const [dx, setDx] = useState(0);
+  const [leaving, setLeaving] = useState(0);
+  const start = useRef<{ x: number; time: number; pointerId: number } | null>(null);
+  const dragging = useRef(false);
+
+  // Nova mensagem: volta ao centro.
+  useEffect(() => { setDx(0); setLeaving(0); }, [message]);
+
+  const onPointerDown = (e: ReactPointerEvent) => {
+    start.current = { x: e.clientX, time: performance.now(), pointerId: e.pointerId };
+    dragging.current = true;
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+  };
+  const onPointerMove = (e: ReactPointerEvent) => {
+    if (!dragging.current || !start.current || e.pointerId !== start.current.pointerId) return;
+    setDx(e.clientX - start.current.x);
+  };
+  const finish = (e: ReactPointerEvent) => {
+    if (!dragging.current || !start.current || e.pointerId !== start.current.pointerId) return;
+    const delta = e.clientX - start.current.x;
+    const velocity = delta / Math.max(1, performance.now() - start.current.time);
+    dragging.current = false;
+    start.current = null;
+    if (Math.abs(delta) > 70 || Math.abs(velocity) > 0.45) {
+      const direction = delta >= 0 ? 1 : -1;
+      setLeaving(direction);
+      window.setTimeout(onDismiss, 200);
+    } else {
+      setDx(0);
+    }
+  };
+  const offset = leaving ? leaving * (window.innerWidth + 80) : dx;
+  return (
+    <div
+      className="toast"
+      role="status"
+      aria-live="polite"
+      style={{
+        transform: `translateX(calc(-50% + ${offset}px))`,
+        opacity: leaving ? 0 : Math.max(0.35, 1 - Math.abs(dx) / 260),
+        transition: dragging.current && !leaving ? 'none' : 'transform .2s ease, opacity .2s ease',
+      }}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={finish}
+      onPointerCancel={finish}
+    >
+      {message}
     </div>
   );
 }

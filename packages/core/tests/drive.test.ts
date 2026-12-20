@@ -121,3 +121,94 @@ describe('login nativo (app Capacitor)', () => {
     expect(client.connected).toBe(false);
   });
 });
+
+describe('sessão persistente do Drive', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const storageStub = (initial: Record<string, string> = {}) => {
+    const data = new Map(Object.entries(initial));
+    return {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => { data.set(k, v); },
+      removeItem: (k: string) => { data.delete(k); },
+      data,
+    };
+  };
+
+  it('token guardado e válido restaura a conexão sem login', async () => {
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('localStorage', storageStub({
+      'scriptor-drive-token-v1': JSON.stringify({
+        token: 'token-guardado', expiresAt: Date.now() + 30 * 60_000,
+      }),
+    }));
+    const client = new GoogleDriveClient('web-client-id');
+    expect(client.connected).toBe(true);
+    await expect(client.connect(false)).resolves.toBe(true);
+  });
+
+  it('token vencido não restaura; renovação silenciosa que falha devolve false', async () => {
+    vi.stubGlobal('window', {
+      google: {
+        accounts: {
+          oauth2: {
+            initTokenClient: (config: { error_callback?: () => void }) => ({
+              requestAccessToken: () => config.error_callback?.(),
+            }),
+            revoke: () => undefined,
+          },
+        },
+      },
+    });
+    vi.stubGlobal('localStorage', storageStub({
+      'scriptor-drive-token-v1': JSON.stringify({
+        token: 'token-vencido', expiresAt: Date.now() - 1000,
+      }),
+    }));
+    const client = new GoogleDriveClient('web-client-id');
+    expect(client.connected).toBe(false);
+    await expect(client.connect(false)).resolves.toBe(false);
+    expect(client.connected).toBe(false);
+  });
+
+  it('Android: sessão já autorizada renova sem abrir a tela de login', async () => {
+    const login = vi.fn(async () => ({ result: { accessToken: { token: 'novo' } } }));
+    const storage = storageStub();
+    vi.stubGlobal('window', {
+      Capacitor: {
+        isNativePlatform: () => true,
+        Plugins: {
+          SocialLogin: {
+            initialize: async () => undefined,
+            login,
+            logout: async () => undefined,
+            isLoggedIn: async () => ({ isLoggedIn: true }),
+            getAuthorizationCode: async () => ({ accessToken: 'token-silencioso' }),
+          },
+        },
+      },
+    });
+    vi.stubGlobal('localStorage', storage);
+    const client = new GoogleDriveClient('web-client-id');
+    await expect(client.connect(false)).resolves.toBe(true);
+    expect(login).not.toHaveBeenCalled();
+    expect(client.connected).toBe(true);
+    expect(storage.data.get('scriptor-drive-token-v1')).toContain('token-silencioso');
+  });
+
+  it('desconectar apaga o token guardado', async () => {
+    const storage = storageStub({
+      'scriptor-drive-token-v1': JSON.stringify({
+        token: 'token-guardado', expiresAt: Date.now() + 30 * 60_000,
+      }),
+    });
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('localStorage', storage);
+    const client = new GoogleDriveClient('web-client-id');
+    client.disconnect();
+    expect(client.connected).toBe(false);
+    expect(storage.data.has('scriptor-drive-token-v1')).toBe(false);
+  });
+});

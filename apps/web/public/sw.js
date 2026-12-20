@@ -1,9 +1,9 @@
 /* Scriptor — service worker simples: cache do app para uso offline. */
-const CACHE = 'scriptor-v2';
+const CACHE = 'scriptor-v3';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(['./', './manifest.webmanifest', './icons/icon.svg'])),
+    caches.open(CACHE).then((cache) => cache.addAll(['./', './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png'])),
   );
   self.skipWaiting();
 });

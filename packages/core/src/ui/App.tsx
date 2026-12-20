@@ -3,7 +3,7 @@ import {
   AlignCenter, AlignLeft, AlignRight, ArchiveRestore, ArrowDown, ArrowLeft, ArrowUp,
   Bold, Book, Bookmark, BookOpen, Check, ChevronDown, ChevronRight, Clock, CloudDownload, Copy, Download,
   FileText, Focus, History, ImagePlus, Italic, Layers, Link2, MapPin, Minus, Moon,
-  MoreHorizontal, NotebookPen, PanelLeft, PenLine, Pencil, Plus, Quote, RefreshCw,
+  Info, LoaderCircle, MoreHorizontal, NotebookPen, PanelLeft, PenLine, Pencil, Plus, Quote, RefreshCw,
   RotateCcw, Save, Search, SeparatorHorizontal, Sun, Trash2, Upload, User, Wrench, X,
   type LucideIcon,
 } from 'lucide-react';
@@ -17,7 +17,12 @@ import {
   countOccurrences, countWords, descendantsOf, exportMarkdown, exportTxt, formatDateTime,
   orderedNodes, projectFromManuscript, projectWordCount, replaceInProject, slugify,
 } from '../text';
-import { ConfirmModal, Cover, Modal, Sheet, downloadBlob, downloadFile, fileToCoverDataUrl } from './components';
+import { ConfirmModal, Cover, Modal, Sheet, Toast, downloadBlob, downloadFile, fileToCoverDataUrl } from './components';
+import { LOGO_DATA_URL } from './logo';
+import {
+  APP_VERSION, cancelUpdateDownload, checkForUpdate, downloadUpdate, installUpdate,
+  refreshServiceWorker, type UpdateInfo, type UpdateProgress,
+} from '../updates';
 import { decideBack } from '../navigation';
 import { exportDocx, exportEpub, exportHtml, exportPdf } from '../export';
 import {
@@ -65,14 +70,18 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   const [drivePrefs, setDrivePrefs] = useState<{
     autoSync: boolean; saveToDrive: boolean; lastSyncAt: string | null;
     baselines: Record<string, SyncBaseline>; deletedProjectIds: string[];
+    /** Conta já conectada neste aparelho: restaurar sem pedir login. */
+    connected: boolean;
   }>(() => {
-    const initial = { autoSync: false, saveToDrive: true, lastSyncAt: null, baselines: {}, deletedProjectIds: [] as string[] };
+    const initial = { autoSync: false, saveToDrive: true, lastSyncAt: null, baselines: {}, deletedProjectIds: [] as string[], connected: false };
     try {
       const raw = localStorage.getItem('scriptor-drive-v1');
       if (raw) {
         const parsed = JSON.parse(raw);
         // Migração 0.5.0: sincronização automática passa a ser opt-in.
         if (!parsed.prefsVersion) parsed.autoSync = false;
+        // Migração 0.6.0: quem já sincronizou tem a conta lembrada.
+        if (parsed.connected === undefined && parsed.lastSyncAt) parsed.connected = true;
         return { ...initial, ...parsed };
       }
     } catch { /* estado inicial abaixo */ }
@@ -81,7 +90,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   const drivePrefsRef = useRef(drivePrefs);
   drivePrefsRef.current = drivePrefs;
   useEffect(() => {
-    try { localStorage.setItem('scriptor-drive-v1', JSON.stringify({ ...drivePrefs, prefsVersion: 2 })); } catch { /* sem persistência */ }
+    try { localStorage.setItem('scriptor-drive-v1', JSON.stringify({ ...drivePrefs, prefsVersion: 3 })); } catch { /* sem persistência */ }
   }, [drivePrefs]);
 
   // App nativo edge-to-edge: o CSS reserva a área da barra de status e
@@ -159,6 +168,189 @@ export function App({ storage }: { storage?: StorageAdapter }) {
     setToast(msg);
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(''), 6000);
+  };
+  const dismissToast = () => {
+    window.clearTimeout(toastTimer.current);
+    setToast('');
+  };
+
+  /* Atualização: ao abrir, procura versão nova e pergunta antes de
+     baixar; o download acontece dentro do app, com progresso, e a
+     instalação pede confirmação (interface + sistema). */
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updatePhase, setUpdatePhase] = useState<
+    'ask' | 'downloading' | 'confirm-install' | 'needs-permission' | 'error'
+  >('ask');
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
+  const [updatePath, setUpdatePath] = useState<string | null>(null);
+  const [updateError, setUpdateError] = useState('');
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const updateCheckedRef = useRef(false);
+
+  const offerUpdate = (info: UpdateInfo) => {
+    setUpdateInfo(info);
+    setUpdatePhase('ask');
+    setUpdateProgress(null);
+    setUpdatePath(null);
+    setUpdateError('');
+  };
+  const dismissUpdate = () => {
+    if (updateInfo) {
+      try { localStorage.setItem('scriptor-update-dismissed', updateInfo.version); } catch { /* idem */ }
+    }
+    setUpdateInfo(null);
+  };
+  const startUpdateDownload = async () => {
+    if (!updateInfo) return;
+    if (updateInfo.platform === 'web' || !updateInfo.downloadUrl) {
+      // Site/PWA: o service worker traz a versão nova; recarregar aplica.
+      await refreshServiceWorker();
+      window.location.reload();
+      return;
+    }
+    setUpdatePhase('downloading');
+    setUpdateProgress({ downloaded: 0, total: 0, percent: -1 });
+    try {
+      const path = await downloadUpdate(updateInfo, setUpdateProgress);
+      setUpdatePath(path);
+      setUpdatePhase('confirm-install');
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      if (/CANCELLED|cancelado/i.test(message)) {
+        setUpdateInfo(null);
+        showToast('Download da atualização cancelado.');
+      } else {
+        setUpdateError(message);
+        setUpdatePhase('error');
+      }
+    }
+  };
+  const confirmInstallUpdate = async () => {
+    if (!updateInfo) return;
+    try {
+      const result = await installUpdate(updateInfo, updatePath);
+      if (result === 'needsPermission') {
+        setUpdatePhase('needs-permission');
+      } else {
+        setUpdateInfo(null);
+        showToast('Instalador aberto. Confirme a instalação para concluir.');
+      }
+    } catch (e) {
+      setUpdateError(e instanceof Error ? e.message : 'Não foi possível abrir o instalador.');
+      setUpdatePhase('error');
+    }
+  };
+  const checkUpdateManually = async () => {
+    setCheckingUpdate(true);
+    try {
+      const info = await checkForUpdate();
+      if (info) offerUpdate(info);
+      else showToast(`Você já está na versão mais recente (${APP_VERSION}).`);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+  useEffect(() => {
+    if (updateCheckedRef.current) return;
+    updateCheckedRef.current = true;
+    void checkForUpdate().then((info) => {
+      if (!info) return;
+      let dismissed = '';
+      try { dismissed = localStorage.getItem('scriptor-update-dismissed') ?? ''; } catch { /* idem */ }
+      if (dismissed !== info.version) offerUpdate(info);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const renderUpdateModal = () => {
+    if (!updateInfo) return null;
+    const mb = (bytes: number) => (bytes / 1024 / 1024).toFixed(1).replace('.', ',');
+    const downloading = updatePhase === 'downloading';
+    return (
+      <Modal title="Atualização disponível" locked={downloading} onClose={dismissUpdate}>
+        <div className="update-head">
+          <img className="update-logo" src={LOGO_DATA_URL} alt="" />
+          <div>
+            <div className="row-title">Scriptor {updateInfo.version}</div>
+            <div className="row-desc">Versão instalada: {APP_VERSION}</div>
+          </div>
+        </div>
+        {updatePhase === 'ask' && (
+          <>
+            <p className="muted">
+              {updateInfo.platform === 'web' || !updateInfo.downloadUrl
+                ? 'Uma nova versão do Scriptor está disponível. Atualizar agora recarrega a página com a versão nova; os livros salvos não são apagados.'
+                : 'Uma nova versão do Scriptor está disponível. Baixar agora? O download acontece dentro do aplicativo e a instalação só começa depois da sua confirmação.'}
+            </p>
+            <div className="modal-actions">
+              <button className="btn" onClick={dismissUpdate}>Agora não</button>
+              <button className="btn primary" onClick={() => void startUpdateDownload()}>
+                <Download size={16} strokeWidth={2} aria-hidden="true" />
+                {updateInfo.platform === 'web' || !updateInfo.downloadUrl ? 'Atualizar agora' : 'Baixar atualização'}
+              </button>
+            </div>
+          </>
+        )}
+        {downloading && (
+          <>
+            <p className="muted" aria-live="polite">
+              Baixando a versão {updateInfo.version}…
+              {updateProgress && updateProgress.total > 0
+                ? ` ${mb(updateProgress.downloaded)} de ${mb(updateProgress.total)} MB`
+                : ''}
+              {updateProgress && updateProgress.percent >= 0 ? ` (${updateProgress.percent}%)` : ''}
+            </p>
+            <div className="progress-track" role="progressbar" aria-label="Progresso do download"
+              aria-valuemin={0} aria-valuemax={100}
+              aria-valuenow={updateProgress && updateProgress.percent >= 0 ? updateProgress.percent : undefined}>
+              <div className="progress-bar"
+                style={{ width: `${updateProgress && updateProgress.percent >= 0 ? updateProgress.percent : 8}%` }} />
+            </div>
+            <div className="modal-actions">
+              <button className="btn" onClick={() => void cancelUpdateDownload()}>Cancelar download</button>
+            </div>
+          </>
+        )}
+        {updatePhase === 'confirm-install' && (
+          <>
+            <p className="muted">
+              Download concluído. Instalar a versão {updateInfo.version} agora?
+              {updateInfo.platform === 'macos'
+                ? ' O arquivo será aberto para arrastar o Scriptor para a pasta Aplicativos.'
+                : ' O sistema vai pedir a confirmação final da instalação.'}
+            </p>
+            <div className="modal-actions">
+              <button className="btn" onClick={() => setUpdateInfo(null)}>Depois</button>
+              <button className="btn primary" onClick={() => void confirmInstallUpdate()}>Instalar agora</button>
+            </div>
+          </>
+        )}
+        {updatePhase === 'needs-permission' && (
+          <>
+            <p className="muted">
+              O Android precisa da permissão para o Scriptor instalar
+              aplicativos. Na tela de ajustes que foi aberta, permita a
+              instalação e volte aqui para continuar.
+            </p>
+            <div className="modal-actions">
+              <button className="btn" onClick={() => setUpdateInfo(null)}>Depois</button>
+              <button className="btn primary" onClick={() => void confirmInstallUpdate()}>Continuar instalação</button>
+            </div>
+          </>
+        )}
+        {updatePhase === 'error' && (
+          <>
+            <p className="muted" style={{ overflowWrap: 'anywhere' }}>
+              Não foi possível baixar a atualização. {updateError}
+            </p>
+            <div className="modal-actions">
+              <button className="btn" onClick={() => setUpdateInfo(null)}>Fechar</button>
+              <button className="btn primary" onClick={() => void startUpdateDownload()}>Tentar de novo</button>
+            </div>
+          </>
+        )}
+      </Modal>
+    );
   };
   const closeOverlay = () => setOverlay(null);
 
@@ -248,8 +440,29 @@ export function App({ storage }: { storage?: StorageAdapter }) {
     const client = driveClient.current;
     if (!client.connected) await client.connect(true);
     setDriveConnected(true);
+    setDrivePrefs((d) => (d.connected ? d : { ...d, connected: true }));
     return client;
   };
+
+  /* Sessão lembrada: ao abrir, restaura a conexão do Drive sem tela de
+     login (token guardado ou renovação silenciosa). Não sincroniza
+     sozinho: sincronização continua ao conectar manualmente, pelo
+     botão Sincronizar ou pela automática opcional das Configurações. */
+  const driveRestoreRef = useRef(false);
+  useEffect(() => {
+    if (driveRestoreRef.current || !driveClientId || !drivePrefs.connected) return;
+    driveRestoreRef.current = true;
+    driveClient.current ??= new GoogleDriveClient(driveClientId);
+    const client = driveClient.current;
+    if (client.connected) {
+      setDriveConnected(true);
+      return;
+    }
+    void client.connect(false).then((ok) => {
+      if (ok) setDriveConnected(true);
+    }).catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [driveClientId, drivePrefs.connected]);
 
   const syncDrive = async (options: { connect?: boolean; silent?: boolean } = {}) => {
     if (!driveClientId || driveSyncing.current) return;
@@ -324,6 +537,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   const disconnectDrive = () => {
     driveClient.current?.disconnect();
     setDriveConnected(false);
+    setDrivePrefs((d) => ({ ...d, connected: false }));
     showToast('Google Drive desconectado.');
   };
 
@@ -500,33 +714,24 @@ export function App({ storage }: { storage?: StorageAdapter }) {
       updateProject(p.id, (x) => ({ ...x, deletedAt: nowIso() }));
     };
     setOverlay(
-      <Modal title="Excluir livro" onClose={closeOverlay}>
-        <p className="muted">
-          "{p.title}" sai da biblioteca e fica na lixeira deste aparelho,
-          de onde pode ser restaurado. Excluir também a cópia do Google Drive?
-        </p>
-        <div className="drive-conflict-actions">
-          <button className="btn" onClick={() => {
-            closeOverlay(); removeLocal();
-            showToast('Livro excluído deste aparelho. A cópia do Drive foi mantida.');
-          }}>Excluir só deste aparelho</button>
-          <button className="btn danger" onClick={async () => {
-            closeOverlay();
-            try {
-              if (driveClientId) {
-                const client = await ensureDriveClient();
-                const file = (await client.listBackups()).find((f) => f.projectId === p.id);
-                if (file) await client.deleteBackup(file.fileId);
-              }
-              removeLocal();
-              showToast('Livro excluído deste aparelho e do Google Drive.');
-            } catch (e) {
-              showToast(e instanceof Error ? e.message : 'Não foi possível excluir do Google Drive. O livro foi mantido.');
-            }
-          }}>Excluir também do Google Drive</button>
-          <button className="btn" onClick={closeOverlay}>Cancelar</button>
-        </div>
-      </Modal>,
+      <DeleteBookModal
+        project={p}
+        onClose={closeOverlay}
+        onDeleteLocal={() => {
+          closeOverlay(); removeLocal();
+          showToast('Livro excluído deste aparelho. A cópia do Drive foi mantida.');
+        }}
+        onDeleteEverywhere={async () => {
+          if (driveClientId) {
+            const client = await ensureDriveClient();
+            const file = (await client.listBackups()).find((f) => f.projectId === p.id);
+            if (file) await client.deleteBackup(file.fileId);
+          }
+          removeLocal();
+          closeOverlay();
+          showToast('Livro excluído deste aparelho e do Google Drive.');
+        }}
+      />,
     );
   };
 
@@ -593,7 +798,9 @@ export function App({ storage }: { storage?: StorageAdapter }) {
             ? 'Sincronização indisponível nesta instalação. O backup local continua ativo.'
             : driveConnected
               ? `Conectado${drivePrefs.lastSyncAt ? ` · Última sincronização ${formatDateTime(drivePrefs.lastSyncAt)}` : ''}`
-              : 'Backup dos livros no Drive da própria conta. A sincronização acontece ao conectar e, depois, só quando solicitada.',
+              : drivePrefs.connected
+                ? 'Conta lembrada neste aparelho. Toque em Conectar para renovar o acesso.'
+                : 'Backup dos livros no Drive da própria conta. A conexão fica lembrada neste aparelho; a sincronização acontece ao conectar e, depois, só quando solicitada.',
           !driveClientId
             ? <button className="btn" disabled>Conectar</button>
             : driveConnected
@@ -627,6 +834,22 @@ export function App({ storage }: { storage?: StorageAdapter }) {
           `${state.projects.filter((x) => x.deletedAt).length} livro(s) excluído(s).`,
           <button className="btn" onClick={() => setView({ kind: 'projectTrash' })}>Abrir</button>)}
 
+        <div className="group-label">Sobre</div>
+        <div className="list-row settings-row">
+          <img className="settings-logo" src={LOGO_DATA_URL} alt="Logo do Scriptor" />
+          <div className="row-main">
+            <div className="row-title">Scriptor — Estúdio de Escrita</div>
+            <div className="row-desc">Versão {APP_VERSION}</div>
+          </div>
+        </div>
+        {row(<Info size={19} strokeWidth={2} />, 'Atualizações',
+          'O Scriptor procura uma nova versão ao abrir e pergunta antes de baixar. A instalação só começa depois da confirmação.',
+          <button className="btn" disabled={checkingUpdate} onClick={() => void checkUpdateManually()}>
+            {checkingUpdate
+              ? <><LoaderCircle className="spin" size={16} strokeWidth={2} aria-hidden="true" /> Verificando…</>
+              : 'Verificar atualizações'}
+          </button>)}
+
         <div className="group-label">Aparência</div>
         {row(state.theme === 'dark' ? <Sun size={19} strokeWidth={2} /> : <Moon size={19} strokeWidth={2} />,
           'Tema', `Tema atual: ${state.theme === 'dark' ? 'escuro' : 'claro'}.`,
@@ -643,7 +866,10 @@ export function App({ storage }: { storage?: StorageAdapter }) {
         <div className="library-top">
           <div className="library-heading">
             <div className="library-brand-row">
-              <div className="eyebrow">SCRIPTOR</div>
+              <div className="library-brand">
+                <img className="library-logo" src={LOGO_DATA_URL} alt="" />
+                <div className="eyebrow">SCRIPTOR</div>
+              </div>
               <button className="icon-btn bordered" aria-label="Configurações e conta" data-tooltip="Configurações"
                 onClick={() => setView({ kind: 'settings' })}>
                 <User size={19} strokeWidth={2} aria-hidden="true" />
@@ -755,9 +981,10 @@ export function App({ storage }: { storage?: StorageAdapter }) {
     );
   };
 
-  if (view.kind === 'library') return <>{renderLibrary()}{overlay}{toast && <div className="toast">{toast}</div>}</>;
-  if (view.kind === 'settings') return <>{renderSettings()}{overlay}{toast && <div className="toast">{toast}</div>}</>;
-  if (view.kind === 'projectTrash') return <>{renderProjectTrash()}{overlay}{toast && <div className="toast">{toast}</div>}</>;
+  const toastNode = toast ? <Toast message={toast} onDismiss={dismissToast} /> : null;
+  if (view.kind === 'library') return <>{renderLibrary()}{overlay}{renderUpdateModal()}{toastNode}</>;
+  if (view.kind === 'settings') return <>{renderSettings()}{overlay}{renderUpdateModal()}{toastNode}</>;
+  if (view.kind === 'projectTrash') return <>{renderProjectTrash()}{overlay}{renderUpdateModal()}{toastNode}</>;
   if (!project) {
     return (
       <div className="page">
@@ -768,6 +995,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   }
 
   return (
+    <>
     <Workspace
       key={project.id}
       project={project}
@@ -804,7 +1032,66 @@ export function App({ storage }: { storage?: StorageAdapter }) {
         syncNow: () => void syncDrive({ connect: true }),
         disconnect: disconnectDrive,
       }}
+      dismissToast={dismissToast}
     />
+    {renderUpdateModal()}
+    </>
+  );
+}
+
+/**
+ * Excluir livro: enquanto a exclusão (principalmente a do Google
+ * Drive) acontece, mostra espera clara, trava o modal e desabilita
+ * as ações para não repetir o toque.
+ */
+function DeleteBookModal(props: {
+  project: Project;
+  onClose: () => void;
+  onDeleteLocal: () => void;
+  onDeleteEverywhere: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState<'local' | 'drive' | null>(null);
+  const [error, setError] = useState('');
+  const runDrive = async () => {
+    setBusy('drive');
+    setError('');
+    try {
+      await props.onDeleteEverywhere();
+    } catch (e) {
+      setError(e instanceof Error
+        ? e.message
+        : 'Não foi possível excluir do Google Drive. O livro foi mantido.');
+      setBusy(null);
+    }
+  };
+  return (
+    <Modal title="Excluir livro" locked={busy !== null} onClose={props.onClose}>
+      <p className="muted">
+        "{props.project.title}" sai da biblioteca e fica na lixeira deste aparelho,
+        de onde pode ser restaurado. Excluir também a cópia do Google Drive?
+      </p>
+      {busy && (
+        <p className="busy-line" aria-live="polite">
+          <LoaderCircle className="spin" size={18} strokeWidth={2} aria-hidden="true" />
+          {busy === 'drive'
+            ? 'Excluindo do Google Drive… Aguarde a conclusão.'
+            : 'Excluindo deste aparelho…'}
+        </p>
+      )}
+      {error && <p className="muted" style={{ overflowWrap: 'anywhere' }}>{error}</p>}
+      <div className="drive-conflict-actions">
+        <button className="btn" disabled={busy !== null} onClick={() => {
+          setBusy('local');
+          props.onDeleteLocal();
+        }}>Excluir só deste aparelho</button>
+        <button className="btn danger" disabled={busy !== null} onClick={() => void runDrive()}>
+          {busy === 'drive'
+            ? <><LoaderCircle className="spin" size={16} strokeWidth={2} aria-hidden="true" /> Excluindo…</>
+            : 'Excluir também do Google Drive'}
+        </button>
+        <button className="btn" disabled={busy !== null} onClick={props.onClose}>Cancelar</button>
+      </div>
+    </Modal>
   );
 }
 
@@ -931,7 +1218,7 @@ interface WorkspaceProps {
   importBackupFile: (f: File) => void;
   theme: string; toggleTheme: () => void;
   back: () => void;
-  overlay: ReactNode; toast: string;
+  overlay: ReactNode; toast: string; dismissToast: () => void;
   drive: DriveUi;
 }
 
@@ -964,7 +1251,30 @@ function Workspace(props: WorkspaceProps) {
     saveEditor();
   };
 
+  const [currentAlign, setCurrentAlign] = useState<'left' | 'center' | 'right'>('left');
+  const detectAlign = () => {
+    const sel = window.getSelection();
+    const root = editorRef.current;
+    if (!sel || !root || !sel.anchorNode || !root.contains(sel.anchorNode)) return;
+    let el = sel.anchorNode instanceof HTMLElement
+      ? sel.anchorNode
+      : sel.anchorNode.parentElement;
+    while (el && el !== root && !['P', 'BLOCKQUOTE', 'H1', 'H2', 'H3'].includes(el.tagName)) {
+      el = el.parentElement;
+    }
+    const value = el && el !== root
+      ? (el.style.textAlign || window.getComputedStyle(el).textAlign)
+      : 'left';
+    setCurrentAlign(value === 'center' || value === 'right' ? value : 'left');
+  };
+  useEffect(() => {
+    document.addEventListener('selectionchange', detectAlign);
+    return () => document.removeEventListener('selectionchange', detectAlign);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scene?.id]);
+
   const align = (value: 'left' | 'center' | 'right') => {
+    setCurrentAlign(value);
     const sel = window.getSelection();
     const root = editorRef.current;
     if (!sel || !root) return;
@@ -1252,9 +1562,9 @@ function Workspace(props: WorkspaceProps) {
         <button className="fmt-btn pc-only" aria-label="Citação" data-tooltip="Citação" onClick={() => exec('formatBlock', 'blockquote')}><Quote size={17} strokeWidth={2} aria-hidden="true" /></button>
         <button className="fmt-btn pc-only" aria-label="Separador" data-tooltip="Separador" onClick={() => exec('insertHTML', '<hr><p></p>')}><SeparatorHorizontal size={17} strokeWidth={2} aria-hidden="true" /></button>
         <span className="sep" />
-        <button className="fmt-btn" aria-label="Alinhar à esquerda" data-tooltip="Alinhar à esquerda" onClick={() => align('left')}><AlignLeft size={17} strokeWidth={2} aria-hidden="true" /></button>
-        <button className="fmt-btn" aria-label="Centralizar" data-tooltip="Centralizar" onClick={() => align('center')}><AlignCenter size={17} strokeWidth={2} aria-hidden="true" /></button>
-        <button className="fmt-btn" aria-label="Alinhar à direita" data-tooltip="Alinhar à direita" onClick={() => align('right')}><AlignRight size={17} strokeWidth={2} aria-hidden="true" /></button>
+        <button className={`fmt-btn${currentAlign === 'left' ? ' active' : ''}`} aria-label="Alinhar à esquerda" aria-pressed={currentAlign === 'left'} data-tooltip={currentAlign === 'left' ? 'Alinhado à esquerda' : 'Alinhar à esquerda'} onClick={() => align('left')}><AlignLeft size={17} strokeWidth={2} aria-hidden="true" /></button>
+        <button className={`fmt-btn${currentAlign === 'center' ? ' active' : ''}`} aria-label="Centralizar" aria-pressed={currentAlign === 'center'} data-tooltip={currentAlign === 'center' ? 'Centralizado' : 'Centralizar'} onClick={() => align('center')}><AlignCenter size={17} strokeWidth={2} aria-hidden="true" /></button>
+        <button className={`fmt-btn${currentAlign === 'right' ? ' active' : ''}`} aria-label="Alinhar à direita" aria-pressed={currentAlign === 'right'} data-tooltip={currentAlign === 'right' ? 'Alinhado à direita' : 'Alinhar à direita'} onClick={() => align('right')}><AlignRight size={17} strokeWidth={2} aria-hidden="true" /></button>
         <span className="sep pc-only" />
         <button className="fmt-btn pc-only" aria-label="Diminuir fonte" data-tooltip="Diminuir fonte" onClick={() => setFontSize(-1)}>A−</button>
         <button className="fmt-btn pc-only" aria-label="Aumentar fonte" data-tooltip="Aumentar fonte" onClick={() => setFontSize(1)}>A+</button>
@@ -1532,7 +1842,7 @@ function Workspace(props: WorkspaceProps) {
         ))}
       </nav>
       {props.overlay}
-      {props.toast && <div className="toast">{props.toast}</div>}
+      {props.toast && <Toast message={props.toast} onDismiss={props.dismissToast} />}
     </div>
   );
 }
@@ -1712,12 +2022,6 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
                         </div>
                         <div className="timeline-title">{ev.title}</div>
                         {ev.description && <div className="timeline-desc">{ev.description}</div>}
-                        <div className="timeline-actions">
-                          <button className="btn chip-btn" onClick={() => moveEvent(ev, -1)}><ArrowUp size={14} strokeWidth={2} aria-hidden="true" /> Subir</button>
-                          <button className="btn chip-btn" onClick={() => moveEvent(ev, 1)}><ArrowDown size={14} strokeWidth={2} aria-hidden="true" /> Descer</button>
-                          <button className="btn chip-btn" onClick={() => eventForm(ev)}><Pencil size={14} strokeWidth={2} aria-hidden="true" /> Editar</button>
-                          <button className="btn chip-btn danger" onClick={() => deleteEvent(ev)}><Trash2 size={14} strokeWidth={2} aria-hidden="true" /> Excluir</button>
-                        </div>
                       </div>
                     </div>
                   </div>
