@@ -145,7 +145,7 @@ function bookCss(project: Project): string {
     p.align-right { text-align: right; text-indent: 0; }
     blockquote { margin: 0 0 .9em 1.5em; font-style: italic; }
     p.separator { text-align: center; text-indent: 0; letter-spacing: .5em; }
-    .cover { text-align: center; } .cover img { max-width: 100%; }
+    .cover { text-align: center; } .cover img { max-width: 100%; max-height: 100vh; width: auto; height: auto; object-fit: contain; }
   `;
 }
 
@@ -216,7 +216,7 @@ export async function exportEpub(project: Project): Promise<Blob> {
 
   zip.file('OEBPS/style.css', bookCss(project));
   zip.file('OEBPS/cover.xhtml',
-    `<?xml version="1.0" encoding="utf-8"?>\n<html xmlns="http://www.w3.org/1999/xhtml" lang="pt-BR"><head><title>Capa</title></head><body><div style="text-align:center"><img src="cover.${coverExt}" alt="Capa de ${escapeHtml(project.title)}" style="max-width:100%"/></div></body></html>`);
+    `<?xml version="1.0" encoding="utf-8"?>\n<html xmlns="http://www.w3.org/1999/xhtml" lang="pt-BR"><head><title>Capa</title></head><body><div style="text-align:center"><img src="cover.${coverExt}" alt="Capa de ${escapeHtml(project.title)}" style="max-width:100%;max-height:100%;width:auto;height:auto"/></div></body></html>`);
   zip.file('OEBPS/title.xhtml',
     `<?xml version="1.0" encoding="utf-8"?>\n<html xmlns="http://www.w3.org/1999/xhtml" lang="pt-BR"><head><title>${escapeHtml(project.title)}</title><link rel="stylesheet" type="text/css" href="style.css"/></head><body><h1>${escapeHtml(project.title)}</h1>${project.subtitle ? `<p class="author">${escapeHtml(project.subtitle)}</p>` : ''}${project.author ? `<p class="author">${escapeHtml(project.author)}</p>` : ''}</body></html>`);
 
@@ -259,6 +259,29 @@ function runsToDocx(runs: Run[]): string {
   }).join('');
 }
 
+/** Largura/altura reais de PNG ou JPEG a partir dos bytes. */
+export function imageSize(bytes: Uint8Array): { width: number; height: number } | null {
+  // PNG: assinatura + IHDR (largura/altura big-endian nos bytes 16–23).
+  if (bytes.length >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return { width: view.getUint32(16), height: view.getUint32(20) };
+  }
+  // JPEG: procura um marcador SOF0–SOF15 (exceto DHT/JPG/DAC).
+  if (bytes.length > 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 <= bytes.length) {
+      if (bytes[i] !== 0xff) { i++; continue; }
+      const marker = bytes[i + 1];
+      const length = (bytes[i + 2] << 8) | bytes[i + 3];
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+        return { height: (bytes[i + 5] << 8) | bytes[i + 6], width: (bytes[i + 7] << 8) | bytes[i + 8] };
+      }
+      i += 2 + length;
+    }
+  }
+  return null;
+}
+
 export async function exportDocx(project: Project): Promise<Blob> {
   const zip = new JSZip();
   const font = escapeHtml(project.settings.font);
@@ -270,8 +293,21 @@ export async function exportDocx(project: Project): Promise<Blob> {
   const centered = (text: string, style: string) =>
     `<w:p><w:pPr><w:pStyle w:val="${style}"/><w:jc w:val="center"/></w:pPr><w:r><w:t xml:space="preserve">${escapeHtml(text)}</w:t></w:r></w:p>`;
   if (cover) {
+    // Encaixa na caixa máxima preservando a proporção real da capa
+    // (antes forçava 2:3 e deformava capas de outro formato).
+    let cx = 4572000;
+    let cy = 6858000;
+    try {
+      const bytes = Uint8Array.from(atob(cover.base64), (c) => c.charCodeAt(0));
+      const size = imageSize(bytes);
+      if (size && size.width > 0 && size.height > 0) {
+        const scale = Math.min(cx / size.width, cy / size.height);
+        cx = Math.round(size.width * scale);
+        cy = Math.round(size.height * scale);
+      }
+    } catch { /* sem dimensões: mantém a caixa padrão */ }
     paragraphs.push(
-      `<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="4572000" cy="6858000"/><wp:docPr id="1" name="Capa"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="0" name="cover.${coverExt}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdCover" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="4572000" cy="6858000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`,
+      `<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="1" name="Capa"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="0" name="cover.${coverExt}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdCover" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`,
     );
   }
   paragraphs.push(centered(project.title, 'Title'));
@@ -420,7 +456,10 @@ export async function exportPdf(project: Project): Promise<Blob> {
     try {
       const bytes = Uint8Array.from(atob(cover.base64), (c) => c.charCodeAt(0));
       const image = cover.mime === 'image/png' ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
-      const scale = Math.min(PAGE_W / image.width, PAGE_H / image.height);
+      // Capa ocupando a página inteira: escala pelo maior lado e
+      // centraliza; o excesso é recortado pela própria página, sem
+      // faixas brancas e sem distorcer a imagem.
+      const scale = Math.max(PAGE_W / image.width, PAGE_H / image.height);
       page.drawImage(image, {
         x: (PAGE_W - image.width * scale) / 2,
         y: (PAGE_H - image.height * scale) / 2,

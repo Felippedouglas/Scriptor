@@ -1,6 +1,6 @@
 [package]
 name = "scriptor-desktop"
-version = "0.6.5"
+version = "0.6.6"
 description = "Scriptor — Estúdio de Escrita (casca desktop Tauri)"
 edition = "2021"
 

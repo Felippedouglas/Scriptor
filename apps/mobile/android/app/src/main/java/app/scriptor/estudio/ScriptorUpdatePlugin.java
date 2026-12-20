@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
+import android.util.Base64;
 
 import androidx.core.content.FileProvider;
 
@@ -158,5 +159,65 @@ public class ScriptorUpdatePlugin extends Plugin {
         JSObject result = new JSObject();
         result.put("needsPermission", false);
         call.resolve(result);
+    }
+
+    /** Grava o arquivo exportado no cache do app e devolve o caminho. */
+    @PluginMethod
+    public void saveExport(PluginCall call) {
+        String fileName = call.getString("fileName", "livro");
+        String base64 = call.getString("base64");
+        if (base64 == null) {
+            call.reject("Arquivo exportado ausente.");
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                Context context = getContext();
+                File dir = new File(context.getCacheDir(), "exports");
+                if (!dir.exists() && !dir.mkdirs()) {
+                    call.reject("Não foi possível preparar a exportação.");
+                    return;
+                }
+                File target = new File(dir, new File(fileName).getName());
+                byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+                try (FileOutputStream out = new FileOutputStream(target)) {
+                    out.write(bytes);
+                }
+                JSObject result = new JSObject();
+                result.put("path", target.getAbsolutePath());
+                call.resolve(result);
+            } catch (Exception e) {
+                call.reject("Não foi possível salvar o arquivo exportado: " + e.getMessage(), e);
+            }
+        });
+    }
+
+    /** Abre o arquivo exportado com o aplicativo padrão do aparelho. */
+    @PluginMethod
+    public void openExport(PluginCall call) {
+        String path = call.getString("path");
+        String mimeType = call.getString("mimeType", "*/*");
+        if (path == null || path.isEmpty()) {
+            call.reject("Arquivo exportado ausente.");
+            return;
+        }
+        Context context = getContext();
+        File file = new File(path);
+        if (!file.exists()) {
+            call.reject("Arquivo exportado não encontrado.");
+            return;
+        }
+        try {
+            Uri uri = FileProvider.getUriForFile(
+                    context, context.getPackageName() + ".fileprovider", file);
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(uri, mimeType);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            context.startActivity(intent);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Nenhum aplicativo no aparelho abre este formato.", e);
+        }
     }
 }

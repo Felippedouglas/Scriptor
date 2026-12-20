@@ -17,7 +17,7 @@ import {
   countOccurrences, countWords, descendantsOf, exportMarkdown, exportTxt, formatDateTime,
   orderedNodes, projectFromManuscript, projectWordCount, replaceInProject, slugify,
 } from '../text';
-import { ConfirmModal, Cover, Modal, Sheet, Toast, downloadBlob, downloadFile, fileToCoverDataUrl } from './components';
+import { ConfirmModal, Cover, Modal, Sheet, Toast, downloadFile, fileToCoverDataUrl } from './components';
 import { LOGO_DATA_URL } from './logo';
 import {
   APP_VERSION, cancelUpdateDownload, checkForUpdate, downloadUpdate, installUpdate,
@@ -25,6 +25,7 @@ import {
 } from '../updates';
 import { decideBack } from '../navigation';
 import { exportDocx, exportEpub, exportHtml, exportPdf } from '../export';
+import { openExportedFile, releaseExportedFile, saveExportedFile } from '../files';
 import {
   GoogleDriveClient, decideSync, getGoogleClientId, isNativeApp, readStoredDriveAccount,
   type DriveAccount, type DriveBackupFile, type SyncBaseline,
@@ -895,13 +896,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
       <div className="page library-page" key="library">
         <div className="library-top">
           <div className="library-heading">
-            <div className="library-brand-row">
-              <div className="eyebrow">SCRIPTOR</div>
-              <button className="icon-btn bordered" aria-label="Configurações e conta" data-tooltip="Configurações"
-                onClick={() => setView({ kind: 'settings' })}>
-                <AccountAvatar picture={driveAccount?.picture} small />
-              </button>
-            </div>
+            <div className="eyebrow">SCRIPTOR</div>
             <h1 className="library-title">Biblioteca</h1>
             <p className="library-desc">
               Aplicativo para escrever livros, com estrutura, editor, fichas, linha do tempo,
@@ -910,6 +905,10 @@ export function App({ storage }: { storage?: StorageAdapter }) {
           </div>
           <div className="library-actions">
             <button className="btn primary" onClick={newBookModal}><Plus size={17} strokeWidth={2} aria-hidden="true" /> Novo livro</button>
+            <button className="icon-btn bordered" aria-label="Configurações e conta" data-tooltip="Configurações"
+              onClick={() => setView({ kind: 'settings' })}>
+              <AccountAvatar picture={driveAccount?.picture} small />
+            </button>
           </div>
         </div>
         {books.length === 0 ? (
@@ -2258,10 +2257,37 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
 
   if (props.toolView === 'exportar') {
     const runExport = async (label: string, make: () => Promise<Blob> | Blob, filename: string) => {
+      // Espera clara durante a exportação, como na exclusão: o modal
+      // trava até concluir e depois oferece abrir o arquivo.
+      setOverlay(
+        <Modal title={`Exportando em ${label}`} locked onClose={closeOverlay}>
+          <p className="muted" role="status" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+            <LoaderCircle className="spin" size={18} strokeWidth={2} aria-hidden="true" />
+            Preparando o arquivo… Aguarde a conclusão.
+          </p>
+        </Modal>,
+      );
       try {
-        downloadBlob(filename, await make());
-        showToast(`${label} exportado.`);
+        // Deixa o modal aparecer antes do trabalho pesado.
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        const saved = await saveExportedFile(filename, await make());
+        const finish = () => { releaseExportedFile(saved); closeOverlay(); };
+        setOverlay(
+          <Modal title="Exportação concluída" onClose={finish}>
+            <p className="muted" style={{ overflowWrap: 'anywhere' }}>
+              {saved.filename} foi salvo{saved.path ? ` em ${saved.path}` : ''}.
+            </p>
+            <div className="modal-actions">
+              <button className="btn" onClick={finish}>Fechar</button>
+              <button className="btn primary" onClick={() => {
+                void openExportedFile(saved).catch(() =>
+                  showToast('Não foi possível abrir o arquivo neste aparelho.'));
+              }}>Abrir arquivo</button>
+            </div>
+          </Modal>,
+        );
       } catch {
+        closeOverlay();
         showToast(`Não foi possível exportar em ${label}.`);
       }
     };
@@ -2271,9 +2297,9 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
       { label: 'EPUB', desc: 'Para leitores digitais e aplicativos de leitura', action: () => void runExport('EPUB', () => exportEpub(p), `${base}.epub`) },
       { label: 'DOCX', desc: 'Para Word e editores compatíveis', action: () => void runExport('DOCX', () => exportDocx(p), `${base}.docx`) },
       { label: 'HTML', desc: 'Página única, com capa embutida', action: () => void runExport('HTML', () => new Blob([exportHtml(p)], { type: 'text/html;charset=utf-8' }), `${base}.html`) },
-      { label: 'Markdown (.md)', desc: 'Com títulos, negrito, itálico e citações', action: () => downloadFile(`${base}.md`, exportMarkdown(p), 'text/markdown;charset=utf-8') },
-      { label: 'Texto (.txt)', desc: 'Livro completo em texto puro', action: () => downloadFile(`${base}.txt`, exportTxt(p)) },
-      { label: 'Backup (.json)', desc: 'Livro completo, com capa, fichas e linha do tempo', action: () => downloadFile(`${base}-backup.json`, serializeBackup(p), 'application/json') },
+      { label: 'Markdown (.md)', desc: 'Com títulos, negrito, itálico e citações', action: () => void runExport('Markdown', () => new Blob([exportMarkdown(p)], { type: 'text/markdown;charset=utf-8' }), `${base}.md`) },
+      { label: 'Texto (.txt)', desc: 'Livro completo em texto puro', action: () => void runExport('Texto', () => new Blob([exportTxt(p)], { type: 'text/plain;charset=utf-8' }), `${base}.txt`) },
+      { label: 'Backup (.json)', desc: 'Livro completo, com capa, fichas e linha do tempo', action: () => void runExport('Backup', () => new Blob([serializeBackup(p)], { type: 'application/json' }), `${base}-backup.json`) },
     ];
     return (
       <div className="content-page">

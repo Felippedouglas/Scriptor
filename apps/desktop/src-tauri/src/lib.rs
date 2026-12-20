@@ -10,7 +10,27 @@ use tauri::{AppHandle, Emitter, Manager, State};
 /// Estado do download de atualização (cancelamento pela interface).
 struct DownloadState(Arc<AtomicBool>);
 
-/// Baixa o instalador da nova versão para a pasta de downloads,
+/// Pasta temporária (cache do aplicativo) dos instaladores de
+/// atualização: não polui a pasta Downloads da pessoa, igual ao
+/// celular. Limpa ao abrir o aplicativo e antes de cada download.
+fn updates_dir(app: &AppHandle) -> PathBuf {
+    let base = app
+        .path()
+        .app_cache_dir()
+        .unwrap_or_else(|_| std::env::temp_dir().join("scriptor"));
+    base.join("updates")
+}
+
+fn clear_updates_dir(app: &AppHandle) {
+    let dir = updates_dir(app);
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Baixa o instalador da nova versão para o cache do aplicativo,
 /// emitindo o evento "update-download-progress" com
 /// { downloaded, total, percent }. Devolve o caminho do arquivo.
 /// A instalação só acontece depois, em `open_update`, com a
@@ -29,10 +49,10 @@ async fn download_update(
         .map(|name| name.to_string_lossy().into_owned())
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "Scriptor-atualizacao".to_string());
-    let dir = app
-        .path()
-        .download_dir()
-        .unwrap_or_else(|_| std::env::temp_dir());
+    clear_updates_dir(&app);
+    let dir = updates_dir(&app);
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Não foi possível preparar o download: {e}"))?;
     let target: PathBuf = dir.join(&safe_name);
     let partial: PathBuf = dir.join(format!("{safe_name}.part"));
 
@@ -94,6 +114,84 @@ async fn download_update(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    fn value(byte: u8) -> Option<u32> {
+        match byte {
+            b'A'..=b'Z' => Some((byte - b'A') as u32),
+            b'a'..=b'z' => Some((byte - b'a' + 26) as u32),
+            b'0'..=b'9' => Some((byte - b'0' + 52) as u32),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut acc: u32 = 0;
+    let mut bits = 0;
+    for &byte in input.as_bytes() {
+        if byte == b'=' || byte.is_ascii_whitespace() {
+            continue;
+        }
+        let v = value(byte).ok_or("Arquivo exportado inválido.")?;
+        acc = (acc << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    Ok(out)
+}
+
+/// Grava o arquivo exportado na pasta de downloads e devolve o caminho.
+#[tauri::command]
+fn save_export_file(app: AppHandle, file_name: String, base64: String) -> Result<String, String> {
+    let safe_name = Path::new(&file_name)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "livro".to_string());
+    let dir = app
+        .path()
+        .download_dir()
+        .unwrap_or_else(|_| std::env::temp_dir());
+    let target = dir.join(&safe_name);
+    let bytes = decode_base64(&base64)?;
+    std::fs::write(&target, bytes)
+        .map_err(|e| format!("Não foi possível salvar o arquivo exportado: {e}"))?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+/// Abre o arquivo exportado com o aplicativo padrão do sistema.
+#[tauri::command]
+fn open_export_file(path: String) -> Result<(), String> {
+    if !Path::new(&path).exists() {
+        return Err("Arquivo exportado não encontrado.".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &path])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -348,10 +446,18 @@ async fn google_desktop_login(client_id: String, scope: String) -> Result<serde_
 pub fn run() {
     tauri::Builder::default()
         .manage(DownloadState(Arc::new(AtomicBool::new(false))))
+        .setup(|app| {
+            // Instalador da atualização anterior já cumpriu o papel:
+            // limpa o cache para não acumular arquivos.
+            clear_updates_dir(app.handle());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             download_update,
             cancel_update_download,
             open_update,
+            save_export_file,
+            open_export_file,
             google_desktop_login
         ])
         .run(tauri::generate_context!())

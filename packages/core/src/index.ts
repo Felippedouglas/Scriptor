@@ -5,3 +5,4 @@ export * from './backup';
 export * from './storage';
 export * from './drive';
 export * from './updates';
+export * from './files';

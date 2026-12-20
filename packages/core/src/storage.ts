@@ -1,4 +1,4 @@
-import type { AppState } from './types';
+import type { AppState, Project } from './types';
 import { emptyState } from './types';
 
 /**
@@ -13,14 +13,61 @@ export interface StorageAdapter {
 
 const KEY = 'scriptor-state-v1';
 
+const asArray = <T,>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : []);
+
+/**
+ * Completa campos que faltarem num projeto salvo por versão antiga
+ * (ou parcialmente corrompido), em vez de descartar o livro inteiro.
+ */
+export function normalizeProject(raw: unknown): Project | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const p = raw as Partial<Project>;
+  if (typeof p.id !== 'string' || !p.id) return null;
+  const settings = (p.settings ?? {}) as Partial<Project['settings']>;
+  return {
+    id: p.id,
+    title: typeof p.title === 'string' && p.title ? p.title : 'Sem título',
+    author: typeof p.author === 'string' ? p.author : '',
+    subtitle: typeof p.subtitle === 'string' ? p.subtitle : '',
+    coverDataUrl: typeof p.coverDataUrl === 'string' ? p.coverDataUrl : null,
+    createdAt: typeof p.createdAt === 'string' ? p.createdAt : new Date().toISOString(),
+    updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : new Date().toISOString(),
+    deletedAt: typeof p.deletedAt === 'string' ? p.deletedAt : null,
+    settings: {
+      font: typeof settings.font === 'string' ? settings.font : 'Georgia',
+      fontSize: typeof settings.fontSize === 'number' ? settings.fontSize : 18,
+      indent: ['nenhum', 'pequeno', 'medio', 'grande'].includes(settings.indent ?? '')
+        ? (settings.indent as Project['settings']['indent'])
+        : 'medio',
+    },
+    nodes: asArray(p.nodes),
+    cards: asArray(p.cards),
+    events: asArray(p.events),
+    trash: asArray(p.trash),
+    versions: asArray(p.versions),
+  };
+}
+
+/** Estado salvo → estado válido, preservando todos os livros legíveis. */
+export function normalizeState(raw: unknown): AppState {
+  if (!raw || typeof raw !== 'object') return emptyState();
+  const parsed = raw as Partial<AppState>;
+  const projects = asArray<unknown>(parsed.projects)
+    .map(normalizeProject)
+    .filter((p): p is Project => p !== null);
+  return {
+    version: 1,
+    theme: parsed.theme === 'light' ? 'light' : 'dark',
+    projects,
+  };
+}
+
 export class LocalStorageAdapter implements StorageAdapter {
   load(): AppState {
     try {
       const raw = localStorage.getItem(KEY);
       if (!raw) return emptyState();
-      const parsed = JSON.parse(raw) as AppState;
-      if (parsed.version !== 1 || !Array.isArray(parsed.projects)) return emptyState();
-      return { ...emptyState(), ...parsed };
+      return normalizeState(JSON.parse(raw));
     } catch {
       return emptyState();
     }

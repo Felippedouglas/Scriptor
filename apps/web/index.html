@@ -13,6 +13,39 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      // Vigia de abertura: se o aplicativo não montar (ex.: cache de
+      // versão antiga após atualizar), mostra aviso com recuperação em
+      // vez de tela vazia. Limpar caches não apaga os livros salvos.
+      window.setTimeout(function () {
+        var root = document.getElementById('root');
+        if (!root || root.childElementCount > 0) return;
+        root.innerHTML =
+          '<main style="font-family:Arial,sans-serif;background:#0b0e13;color:#ece7db;' +
+          'min-height:100vh;display:flex;align-items:center;justify-content:center;margin:0">' +
+          '<div style="text-align:center;padding:24px;max-width:420px">' +
+          '<h1 style="font-size:22px">Scriptor</h1>' +
+          '<p style="color:#9aa3b2">Algo falhou ao abrir. Os livros salvos não foram apagados.</p>' +
+          '<button id="scriptor-recover" style="background:#d9a441;color:#1c1503;border:0;' +
+          'border-radius:999px;padding:12px 22px;font-size:15px;font-weight:bold;cursor:pointer">' +
+          'Tentar novamente</button></div></main>';
+        document.getElementById('scriptor-recover').onclick = function () {
+          var done = function () { window.location.reload(); };
+          var jobs = [];
+          if ('serviceWorker' in navigator) {
+            jobs.push(navigator.serviceWorker.getRegistrations().then(function (regs) {
+              return Promise.all(regs.map(function (r) { return r.unregister(); }));
+            }).catch(function () {}));
+          }
+          if ('caches' in window) {
+            jobs.push(caches.keys().then(function (keys) {
+              return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+            }).catch(function () {}));
+          }
+          Promise.all(jobs).then(done, done);
+        };
+      }, 8000);
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
