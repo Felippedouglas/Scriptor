@@ -8,10 +8,11 @@ name: Scriptor CI, Release e Pages
 permissions:
   contents: read
 concurrency:
-  group: release-v0.4.0
+  group: release-v0.4.1
   cancel-in-progress: false
 env:
   VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
+  SCRIPTOR_VERSION: '0.4.1'
 jobs:
   web:
     name: Versão web (ZIP)
@@ -30,7 +31,7 @@ jobs:
 
         cd apps/web/dist
 
-        zip -r ../../../release-assets/Scriptor-web.zip .
+        zip -r ../../../release-assets/Scriptor-${SCRIPTOR_VERSION}-web.zip .
 
         '
     - uses: actions/upload-artifact@v4
@@ -86,10 +87,10 @@ jobs:
       shell: bash
       run: "mkdir -p release-assets\nbundle=$(find apps/desktop/src-tauri/target -type\
         \ d -name bundle | head -n 1)\necho \"Pasta de instaladores: $bundle\"\ncase\
-        \ \"$RUNNER_OS\" in\n  Windows)\n    cp \"$bundle\"/nsis/*-setup.exe release-assets/Scriptor-windows-setup.exe\n\
-        \    ;;\n  Linux)\n    cp \"$bundle\"/appimage/*.AppImage release-assets/Scriptor-linux.AppImage\n\
-        \    cp \"$bundle\"/deb/*.deb release-assets/Scriptor-linux.deb\n    ;;\n\
-        \  macOS)\n    cp \"$bundle\"/dmg/*.dmg release-assets/Scriptor-macos.dmg\n\
+        \ \"$RUNNER_OS\" in\n  Windows)\n    cp \"$bundle\"/nsis/*-setup.exe release-assets/Scriptor-${SCRIPTOR_VERSION}-windows-setup.exe\n\
+        \    ;;\n  Linux)\n    cp \"$bundle\"/appimage/*.AppImage release-assets/Scriptor-${SCRIPTOR_VERSION}-linux.AppImage\n\
+        \    cp \"$bundle\"/deb/*.deb release-assets/Scriptor-${SCRIPTOR_VERSION}-linux.deb\n    ;;\n\
+        \  macOS)\n    cp \"$bundle\"/dmg/*.dmg release-assets/Scriptor-${SCRIPTOR_VERSION}-macos.dmg\n\
         \    ;;\nesac\nls -la release-assets\n"
     - uses: actions/upload-artifact@v4
       with:
@@ -142,7 +143,7 @@ jobs:
       run: ./gradlew assembleRelease
     - name: Separar o APK com nome final
       run: "mkdir -p release-assets\ncp apps/mobile/android/app/build/outputs/apk/release/app-release.apk\
-        \ \\\n  release-assets/Scriptor-android.apk\nls -la release-assets\n"
+        \ \\\n  release-assets/Scriptor-${SCRIPTOR_VERSION}-android.apk\nls -la release-assets\n"
     - uses: actions/upload-artifact@v4
       with:
         name: release-android
@@ -150,7 +151,7 @@ jobs:
         if-no-files-found: error
     if: github.event_name != 'pull_request'
   publish:
-    name: Publicar release v0.4.0
+    name: Publicar release v0.4.1
     needs:
     - web
     - desktop
@@ -169,32 +170,33 @@ jobs:
       run: ls -la release-assets
     - uses: softprops/action-gh-release@v2
       with:
-        tag_name: v0.4.0
-        name: Scriptor v0.4.0
+        tag_name: v0.4.1
+        name: Scriptor v0.4.1
         fail_on_unmatched_files: true
         files: release-assets/*
         body: "**Scriptor — Estúdio de Escrita**: aplicativo para escrever\nlivros,\
           \ com biblioteca, estrutura de partes, capítulos e\ncenas, editor, fichas\
           \ de personagens e locais, linha do\ntempo, salvamento automático e backup\
-          \ em JSON. Os livros\nficam salvos no próprio aparelho.\n\n## Novidades da 0.4.0
+          \ em JSON. Os livros\nficam salvos no próprio aparelho.\n\n## Novidades da 0.4.1
 
+- Botão voltar de Fichas no padrão das outras páginas e versão no nome de todos os arquivos para download.
 - Exportação completa: PDF, EPUB, DOCX e HTML, além de Markdown, TXT e backup JSON, gerados no próprio aparelho.
 - Folhas e menus fecham arrastando para baixo; botão voltar do Android fecha modal e volta de tela antes de sair do app.
 - Editor completo, idêntico ao original: barra com fonte, recuo e status, fichas ligadas, notas da cena e os quatro status.
 - Biblioteca vazia com respiro, botão voltar em Fichas e espaçamentos mais enxutos.
 
 ## Qual arquivo\
-          \ baixar\n\n- **Windows** — `Scriptor-windows-setup.exe`: execute o\n  instalador.\
+          \ baixar\n\n- **Windows** — `Scriptor-0.4.1-windows-setup.exe`: execute o\n  instalador.\
           \ Se o Windows mostrar o aviso de editor\n  desconhecido (\"O Windows protegeu\
           \ o seu PC\"), clique em\n  **Mais informações** e depois em **Executar\
           \ assim mesmo**\n  (o instalador ainda não tem assinatura digital).\n- **Linux**\
-          \ — `Scriptor-linux.AppImage` (dê permissão de\n  execução e abra, sem instalar)\
-          \ ou `Scriptor-linux.deb`\n  (Debian/Ubuntu).\n- **macOS** — `Scriptor-macos.dmg`:\
+          \ — `Scriptor-0.4.1-linux.AppImage` (dê permissão de\n  execução e abra, sem instalar)\
+          \ ou `Scriptor-0.4.1-linux.deb`\n  (Debian/Ubuntu).\n- **macOS** — `Scriptor-0.4.1-macos.dmg`:\
           \ abra e arraste o Scriptor\n  para Aplicativos. Na primeira abertura, se\
           \ o macOS\n  bloquear, clique com o botão direito no aplicativo e\n  escolha\
-          \ **Abrir**.\n- **Android** — `Scriptor-android.apk`: abra o arquivo no\n\
+          \ **Abrir**.\n- **Android** — `Scriptor-0.4.1-android.apk`: abra o arquivo no\n\
           \  celular e permita a instalação de aplicativos de fora da\n  loja quando\
-          \ o Android pedir.\n- **Navegador** — `Scriptor-web.zip`: versão web (PWA)\
+          \ o Android pedir.\n- **Navegador** — `Scriptor-0.4.1-web.zip`: versão web (PWA)\
           \ para\n  hospedar em qualquer site estático. Também é possível usar\n \
           \ direto pelo GitHub Pages deste repositório e instalar pelo\n  navegador,\
           \ com uso offline depois da primeira visita.\n\nEm desenvolvimento: backup/sincronização\
