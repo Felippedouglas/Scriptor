@@ -145,6 +145,8 @@ jobs:
     - web
     - desktop
     - android
+    if: always() && needs.web.result == 'success' && needs.desktop.result == 'success' && github.event_name != 'pull_request'
+  
     runs-on: ubuntu-latest
     permissions:
       contents: write
