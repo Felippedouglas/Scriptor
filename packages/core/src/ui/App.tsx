@@ -82,9 +82,11 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   useEffect(() => {
     if (isNativeApp()) {
       document.documentElement.classList.add('native-app');
-      void window.Capacitor?.Plugins?.SystemBars
-        ?.setStyle({ style: state.theme === 'dark' ? 'DARK' : 'LIGHT' })
-        .catch(() => undefined);
+      try {
+        void Promise.resolve(window.Capacitor?.Plugins?.SystemBars
+          ?.setStyle({ style: state.theme === 'dark' ? 'DARK' : 'LIGHT' }))
+          .catch(() => undefined);
+      } catch { /* plugin indisponível: segue sem ajustar a barra */ }
     }
   }, [state.theme]);
 
@@ -134,9 +136,11 @@ export function App({ storage }: { storage?: StorageAdapter }) {
       exitApp: () => void;
     } } } }).Capacitor?.Plugins?.App;
     if (appPlugin) {
-      void appPlugin.addListener('backButton', () => {
-        if (!handleBack()) appPlugin.exitApp();
-      }).then((handle) => { removeNative = () => handle.remove(); }).catch(() => undefined);
+      try {
+        void Promise.resolve(appPlugin.addListener('backButton', () => {
+          if (!handleBack()) appPlugin.exitApp();
+        })).then((handle) => { removeNative = () => handle?.remove?.(); }).catch(() => undefined);
+      } catch { /* sem plugin: o voltar padrão do aparelho vale */ }
     }
     return () => {
       window.removeEventListener('popstate', onPop);

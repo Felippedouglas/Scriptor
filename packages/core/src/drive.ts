@@ -69,7 +69,7 @@ declare global {
 
 /** Verdadeiro dentro da casca nativa (Capacitor), falso no navegador. */
 export function isNativeApp(): boolean {
-  return Boolean(window.Capacitor?.isNativePlatform?.());
+  try { return Boolean(window.Capacitor?.isNativePlatform?.()); } catch { return false; }
 }
 
 export function getGoogleClientId(): string | null {
@@ -213,8 +213,10 @@ export class GoogleDriveClient {
   disconnect(): void {
     if (this.token && !isNativeApp()) window.google?.accounts.oauth2.revoke(this.token);
     if (isNativeApp()) {
-      void window.Capacitor?.Plugins?.SocialLogin?.logout({ provider: 'google' })
-        .catch(() => undefined);
+      try {
+        void Promise.resolve(window.Capacitor?.Plugins?.SocialLogin?.logout({ provider: 'google' }))
+          .catch(() => undefined);
+      } catch { /* já desconectado localmente */ }
     }
     this.token = null;
     this.folderId = null;

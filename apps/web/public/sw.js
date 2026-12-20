@@ -1,5 +1,5 @@
 /* Scriptor — service worker simples: cache do app para uso offline. */
-const CACHE = 'scriptor-v1';
+const CACHE = 'scriptor-v2';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
