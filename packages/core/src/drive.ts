@@ -304,6 +304,11 @@ export class GoogleDriveClient {
     return { fileId: file.id, projectId: project.id, name: file.name, modifiedTime: file.modifiedTime };
   }
 
+  /** Exclui definitivamente o arquivo de backup do Drive. */
+  async deleteBackup(fileId: string): Promise<void> {
+    await this.request(`${DRIVE_API}/files/${fileId}`, { method: 'DELETE' });
+  }
+
   async downloadBackup(file: DriveBackupFile): Promise<Project> {
     const response = await this.request(`${DRIVE_API}/files/${file.fileId}?alt=media`);
     return parseBackup(await response.text());

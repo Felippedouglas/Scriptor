@@ -25,7 +25,7 @@ import {
   type DriveBackupFile, type SyncBaseline,
 } from '../drive';
 
-type View = { kind: 'library' } | { kind: 'projectTrash' } | { kind: 'book'; id: string };
+type View = { kind: 'library' } | { kind: 'projectTrash' } | { kind: 'settings' } | { kind: 'book'; id: string };
 type Tab = 'estrutura' | 'editor' | 'fichas' | 'ferramentas';
 interface DriveConflict { project: Project; file: DriveBackupFile }
 type ToolView = 'indice' | 'livro' | 'tempo' | 'fichas' | 'buscar' | 'versoes' | 'exportar' | 'lixeira';
@@ -63,18 +63,25 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   const [driveConnected, setDriveConnected] = useState(false);
   const [driveSyncingUi, setDriveSyncingUi] = useState(false);
   const [drivePrefs, setDrivePrefs] = useState<{
-    autoSync: boolean; lastSyncAt: string | null; baselines: Record<string, SyncBaseline>;
+    autoSync: boolean; saveToDrive: boolean; lastSyncAt: string | null;
+    baselines: Record<string, SyncBaseline>; deletedProjectIds: string[];
   }>(() => {
+    const initial = { autoSync: false, saveToDrive: true, lastSyncAt: null, baselines: {}, deletedProjectIds: [] as string[] };
     try {
       const raw = localStorage.getItem('scriptor-drive-v1');
-      if (raw) return { autoSync: true, lastSyncAt: null, baselines: {}, ...JSON.parse(raw) };
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        // Migração 0.5.0: sincronização automática passa a ser opt-in.
+        if (!parsed.prefsVersion) parsed.autoSync = false;
+        return { ...initial, ...parsed };
+      }
     } catch { /* estado inicial abaixo */ }
-    return { autoSync: true, lastSyncAt: null, baselines: {} };
+    return initial;
   });
   const drivePrefsRef = useRef(drivePrefs);
   drivePrefsRef.current = drivePrefs;
   useEffect(() => {
-    try { localStorage.setItem('scriptor-drive-v1', JSON.stringify(drivePrefs)); } catch { /* sem persistência */ }
+    try { localStorage.setItem('scriptor-drive-v1', JSON.stringify({ ...drivePrefs, prefsVersion: 2 })); } catch { /* sem persistência */ }
   }, [drivePrefs]);
 
   // App nativo edge-to-edge: o CSS reserva a área da barra de status e
@@ -264,7 +271,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
           remoteModifiedTime: remote?.modifiedTime ?? null,
           baseline: baselines[local.id],
         });
-        if (decision === 'upload') {
+        if (decision === 'upload' && drivePrefsRef.current.saveToDrive) {
           const uploaded = await client.uploadBackup(local, remote?.fileId);
           baselines[local.id] = {
             localUpdatedAt: local.updatedAt,
@@ -290,6 +297,8 @@ export function App({ storage }: { storage?: StorageAdapter }) {
       const localIds = new Set(localProjects.map((x) => x.id));
       for (const remote of remoteFiles) {
         if (localIds.has(remote.projectId)) continue;
+        // Excluído neste aparelho: não volta sozinho; só por importação manual.
+        if (drivePrefsRef.current.deletedProjectIds.includes(remote.projectId)) continue;
         const downloaded = await client.downloadBackup(remote);
         setState((st) => ({ ...st, projects: [downloaded, ...st.projects] }));
         baselines[downloaded.id] = {
@@ -299,10 +308,9 @@ export function App({ storage }: { storage?: StorageAdapter }) {
         changed++;
       }
       setDrivePrefs((d) => ({ ...d, baselines, lastSyncAt: nowIso() }));
+      const time = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
       if (conflicts.length) showDriveConflicts(conflicts);
-      else if (!options.silent) {
-        showToast(changed ? 'Sincronização concluída.' : 'Tudo sincronizado com o Google Drive.');
-      }
+      else showToast(`Backup salvo no Google Drive às ${time}.`);
     } catch (e) {
       if (!options.silent) {
         showToast(e instanceof Error ? e.message : 'Falha na sincronização com o Google Drive.');
@@ -337,6 +345,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
     }
     setDrivePrefs((d) => ({
       ...d,
+      deletedProjectIds: d.deletedProjectIds.filter((id) => id !== downloaded.id),
       baselines: {
         ...d.baselines,
         [downloaded.id]: {
@@ -482,6 +491,45 @@ export function App({ storage }: { storage?: StorageAdapter }) {
     );
   };
 
+  const deleteBookModal = (p: Project) => {
+    const removeLocal = () => {
+      setDrivePrefs((d) => ({
+        ...d,
+        deletedProjectIds: [...new Set([...d.deletedProjectIds, p.id])],
+      }));
+      updateProject(p.id, (x) => ({ ...x, deletedAt: nowIso() }));
+    };
+    setOverlay(
+      <Modal title="Excluir livro" onClose={closeOverlay}>
+        <p className="muted">
+          "{p.title}" sai da biblioteca e fica na lixeira deste aparelho,
+          de onde pode ser restaurado. Excluir também a cópia do Google Drive?
+        </p>
+        <div className="drive-conflict-actions">
+          <button className="btn" onClick={() => {
+            closeOverlay(); removeLocal();
+            showToast('Livro excluído deste aparelho. A cópia do Drive foi mantida.');
+          }}>Excluir só deste aparelho</button>
+          <button className="btn danger" onClick={async () => {
+            closeOverlay();
+            try {
+              if (driveClientId) {
+                const client = await ensureDriveClient();
+                const file = (await client.listBackups()).find((f) => f.projectId === p.id);
+                if (file) await client.deleteBackup(file.fileId);
+              }
+              removeLocal();
+              showToast('Livro excluído deste aparelho e do Google Drive.');
+            } catch (e) {
+              showToast(e instanceof Error ? e.message : 'Não foi possível excluir do Google Drive. O livro foi mantido.');
+            }
+          }}>Excluir também do Google Drive</button>
+          <button className="btn" onClick={closeOverlay}>Cancelar</button>
+        </div>
+      </Modal>,
+    );
+  };
+
   const bookMenu = (p: Project) =>
     setOverlay(
       <Sheet
@@ -503,58 +551,90 @@ export function App({ storage }: { storage?: StorageAdapter }) {
             },
           },
           {
-            label: 'Mover para a lixeira', icon: Trash2, danger: true,
-            onClick: () =>
-              setOverlay(
-                <ConfirmModal
-                  title="Mover para a lixeira"
-                  message={`"${p.title}" sai da biblioteca e pode ser restaurado na lixeira.`}
-                  confirmLabel="Mover"
-                  danger
-                  onClose={closeOverlay}
-                  onConfirm={() => {
-                    updateProject(p.id, (x) => ({ ...x, deletedAt: nowIso() }));
-                    showToast('Livro movido para a lixeira.');
-                  }}
-                />,
-              ),
+            label: 'Excluir livro', icon: Trash2, danger: true,
+            onClick: () => deleteBookModal(p),
           },
         ]}
       />,
     );
 
-  const libraryMenu = () =>
-    setOverlay(
-      <Sheet
-        title="Opções"
-        onClose={closeOverlay}
-        items={[
-          { label: 'Importar manuscrito', icon: Upload, onClick: () => pickFile('.txt,.md,.markdown,text/plain,text/markdown', importManuscriptFile) },
-          { label: 'Importar backup', icon: History, onClick: () => pickFile('.json,application/json', importBackupFile) },
-          {
-            label: 'Importar do Google Drive', icon: CloudDownload,
-            detail: driveConnected ? 'Conectado' : undefined,
-            onClick: openDriveImport,
-          },
-          {
-            label: driveConnected ? 'Sincronizar com o Google Drive' : 'Conectar Google Drive',
-            icon: RefreshCw,
-            detail: driveSyncingUi ? 'Sincronizando…' : undefined,
-            onClick: () => (driveClientId ? void syncDrive({ connect: true }) : openDriveImport()),
-          },
-          {
-            label: 'Lixeira', icon: Trash2,
-            detail: String(state.projects.filter((p) => p.deletedAt).length),
-            onClick: () => setView({ kind: 'projectTrash' }),
-          },
-          {
-            label: state.theme === 'dark' ? 'Tema claro' : 'Tema escuro', icon: state.theme === 'dark' ? Sun : Moon,
-            detail: `Tema atual: ${state.theme === 'dark' ? 'escuro' : 'claro'}`,
-            onClick: () => setState((s) => ({ ...s, theme: s.theme === 'dark' ? 'light' : 'dark' })),
-          },
-        ]}
-      />,
+  /* ---------------- Configurações e conta ---------------- */
+
+  const renderSettings = () => {
+    const row = (icon: ReactNode, title: string, desc: string, action: ReactNode) => (
+      <div className="list-row settings-row">
+        <span className="index-icon" aria-hidden="true">{icon}</span>
+        <div className="row-main">
+          <div className="row-title">{title}</div>
+          <div className="row-desc">{desc}</div>
+        </div>
+        {action}
+      </div>
     );
+    const toggle = (checked: boolean, onChange: (v: boolean) => void, label: string) => (
+      <label className="switch" aria-label={label}>
+        <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+        <span aria-hidden="true" />
+      </label>
+    );
+    return (
+      <div className="page settings-page">
+        <div className="back-row">
+          <button className="icon-btn" aria-label="Voltar à biblioteca" data-tooltip="Voltar"
+            onClick={() => setView({ kind: 'library' })}>
+            <ArrowLeft size={19} strokeWidth={2} aria-hidden="true" />
+          </button>
+          <h1 style={{ fontSize: 26 }}>Configurações</h1>
+        </div>
+
+        <div className="group-label">Conta e Google Drive</div>
+        {row(<User size={19} strokeWidth={2} />, 'Google Drive',
+          !driveClientId
+            ? 'Sincronização indisponível nesta instalação. O backup local continua ativo.'
+            : driveConnected
+              ? `Conectado${drivePrefs.lastSyncAt ? ` · Última sincronização ${formatDateTime(drivePrefs.lastSyncAt)}` : ''}`
+              : 'Backup dos livros no Drive da própria conta. A sincronização acontece ao conectar e, depois, só quando solicitada.',
+          !driveClientId
+            ? <button className="btn" disabled>Conectar</button>
+            : driveConnected
+              ? <button className="btn" disabled={driveSyncingUi} onClick={disconnectDrive}>Desconectar</button>
+              : <button className="btn primary" disabled={driveSyncingUi}
+                  onClick={() => void syncDrive({ connect: true })}>
+                  {driveSyncingUi ? 'Conectando…' : 'Conectar'}</button>)}
+        {row(<RefreshCw size={19} strokeWidth={2} />, 'Sincronizar agora',
+          'Envia e recebe os livros do Google Drive neste momento.',
+          <button className="btn" disabled={!driveClientId || driveSyncingUi}
+            onClick={() => void syncDrive({ connect: true })}>
+            {driveSyncingUi ? 'Sincronizando…' : 'Sincronizar'}</button>)}
+        {row(<CloudDownload size={19} strokeWidth={2} />, 'Importar do Google Drive',
+          'Escolher livros salvos no Drive para trazer à biblioteca.',
+          <button className="btn" onClick={openDriveImport}>Importar</button>)}
+
+        <div className="group-label">Sincronização</div>
+        {row(<RefreshCw size={19} strokeWidth={2} />, 'Sincronização automática',
+          'Desligada: sincroniza ao conectar e só depois de forma manual. Ligada: também após salvar.',
+          toggle(drivePrefs.autoSync, (v) => setDrivePrefs((d) => ({ ...d, autoSync: v })), 'Sincronização automática'))}
+        {row(<Save size={19} strokeWidth={2} />, 'Salvar backup no Drive ao sincronizar',
+          'Envia os livros deste aparelho para o Google Drive durante a sincronização.',
+          toggle(drivePrefs.saveToDrive, (v) => setDrivePrefs((d) => ({ ...d, saveToDrive: v })), 'Salvar backup no Drive ao sincronizar'))}
+
+        <div className="group-label">Biblioteca</div>
+        {row(<Upload size={19} strokeWidth={2} />, 'Importar manuscrito', 'Arquivo de texto ou Markdown.',
+          <button className="btn" onClick={() => pickFile('.txt,.md,.markdown,text/plain,text/markdown', importManuscriptFile)}>Importar</button>)}
+        {row(<History size={19} strokeWidth={2} />, 'Importar backup', 'Arquivo JSON de backup do Scriptor.',
+          <button className="btn" onClick={() => pickFile('.json,application/json', importBackupFile)}>Importar</button>)}
+        {row(<Trash2 size={19} strokeWidth={2} />, 'Lixeira',
+          `${state.projects.filter((x) => x.deletedAt).length} livro(s) excluído(s).`,
+          <button className="btn" onClick={() => setView({ kind: 'projectTrash' })}>Abrir</button>)}
+
+        <div className="group-label">Aparência</div>
+        {row(state.theme === 'dark' ? <Sun size={19} strokeWidth={2} /> : <Moon size={19} strokeWidth={2} />,
+          'Tema', `Tema atual: ${state.theme === 'dark' ? 'escuro' : 'claro'}.`,
+          <button className="btn" onClick={() => setState((st) => ({ ...st, theme: st.theme === 'dark' ? 'light' : 'dark' }))}>
+            {state.theme === 'dark' ? 'Tema claro' : 'Tema escuro'}</button>)}
+      </div>
+    );
+  };
 
   const renderLibrary = () => {
     const books = state.projects.filter((p) => !p.deletedAt);
@@ -562,7 +642,13 @@ export function App({ storage }: { storage?: StorageAdapter }) {
       <div className="page library-page">
         <div className="library-top">
           <div className="library-heading">
-            <div className="eyebrow">SCRIPTOR</div>
+            <div className="library-brand-row">
+              <div className="eyebrow">SCRIPTOR</div>
+              <button className="icon-btn bordered" aria-label="Configurações e conta" data-tooltip="Configurações"
+                onClick={() => setView({ kind: 'settings' })}>
+                <User size={19} strokeWidth={2} aria-hidden="true" />
+              </button>
+            </div>
             <h1 className="library-title">Biblioteca</h1>
             <p className="library-desc">
               Aplicativo para escrever livros, com estrutura, editor, fichas, linha do tempo,
@@ -571,7 +657,6 @@ export function App({ storage }: { storage?: StorageAdapter }) {
           </div>
           <div className="library-actions">
             <button className="btn primary" onClick={newBookModal}><Plus size={17} strokeWidth={2} aria-hidden="true" /> Novo livro</button>
-            <button className="icon-btn bordered" aria-label="Opções da biblioteca" data-tooltip="Opções" onClick={libraryMenu}><MoreHorizontal size={19} strokeWidth={2} aria-hidden="true" /></button>
           </div>
         </div>
         {books.length === 0 ? (
@@ -648,7 +733,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                 onClick={() =>
                   setOverlay(
                     <Sheet title={p.title} onClose={closeOverlay} items={[
-                      { label: 'Restaurar livro', icon: RotateCcw, onClick: () => { updateProject(p.id, (x) => ({ ...x, deletedAt: null })); showToast('Livro restaurado.'); } },
+                      { label: 'Restaurar livro', icon: RotateCcw, onClick: () => { setDrivePrefs((d) => ({ ...d, deletedProjectIds: d.deletedProjectIds.filter((id) => id !== p.id) })); updateProject(p.id, (x) => ({ ...x, deletedAt: null })); showToast('Livro restaurado.'); } },
                       {
                         label: 'Excluir definitivamente', icon: Trash2, danger: true,
                         onClick: () =>
@@ -671,6 +756,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   };
 
   if (view.kind === 'library') return <>{renderLibrary()}{overlay}{toast && <div className="toast">{toast}</div>}</>;
+  if (view.kind === 'settings') return <>{renderSettings()}{overlay}{toast && <div className="toast">{toast}</div>}</>;
   if (view.kind === 'projectTrash') return <>{renderProjectTrash()}{overlay}{toast && <div className="toast">{toast}</div>}</>;
   if (!project) {
     return (
@@ -1339,11 +1425,11 @@ function Workspace(props: WorkspaceProps) {
             </button>
           )}
         </div>
-        {!q && (
+        {!q && !props.cardFilter && (
           <div className="index-grid" style={{ marginBottom: 18 }}>
             {(Object.keys(CARD_LABELS) as CardType[]).map((k) => (
               <button key={k} className="index-card"
-                onClick={() => props.setCardFilter(props.cardFilter === k ? null : k)}
+                onClick={() => props.setCardFilter(k)}
                 aria-pressed={props.cardFilter === k}>
                 <span className="index-icon" aria-hidden="true">{(() => { const Icon = CARD_LABELS[k].icon; return <Icon size={19} strokeWidth={2} />; })()}</span>
                 <span>
@@ -1355,7 +1441,7 @@ function Workspace(props: WorkspaceProps) {
             ))}
           </div>
         )}
-        {visible.length === 0 ? (
+        {!q && !props.cardFilter ? null : visible.length === 0 ? (
           <div className="empty">{q ? 'Nenhuma ficha encontrada.' : 'Nenhuma ficha neste grupo.'}</div>
         ) : (
           visible.map((card) => (
@@ -1458,7 +1544,7 @@ function CardsPanel(props: WorkspaceProps & { renderCards: () => ReactNode }) {
     <div>
       <div className="panel-head"><h2 style={{ fontSize: 19 }}>Fichas</h2></div>
       {(Object.keys(CARD_LABELS) as CardType[]).map((k) => (
-        <button key={k} className="tree-row" onClick={() => props.setCardFilter(props.cardFilter === k ? null : k)}>
+        <button key={k} className={`tree-row${props.cardFilter === k ? ' selected' : ''}`} onClick={() => props.setCardFilter(k)}>
           <span className="tree-icon" aria-hidden="true">{(() => { const Icon = CARD_LABELS[k].icon; return <Icon size={18} strokeWidth={1.8} />; })()}</span>
           <span className="row-title">{CARD_LABELS[k].plural}</span>
           <span className="muted small">{p.cards.filter((c) => c.type === k).length}</span>
@@ -1524,9 +1610,39 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
 
   if (props.toolView === 'tempo') {
     const q = eventQuery.trim().toLowerCase();
-    const events = [...p.events]
-      .sort((a, b) => a.date.localeCompare(b.date))
-      .filter((e) => !q || `${e.date} ${e.title} ${e.description}`.toLowerCase().includes(q));
+    const yearOf = (date: string) => {
+      const m = date.match(/(\d{4})/);
+      return m ? Number(m[1]) : null;
+    };
+    const dateKey = (date: string) => {
+      const full = date.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+      if (full) return Number(full[3]) * 10000 + Number(full[2]) * 100 + Number(full[1]);
+      const year = yearOf(date);
+      return year ? year * 10000 : Number.MAX_SAFE_INTEGER;
+    };
+    const sorted = [...p.events].sort((a, b) =>
+      (a.order ?? dateKey(a.date)) - (b.order ?? dateKey(b.date)) || dateKey(a.date) - dateKey(b.date));
+    const events = sorted.filter((e) => !q || `${e.date} ${e.title} ${e.description}`.toLowerCase().includes(q));
+    const moveEvent = (ev: TimelineEvent, dir: -1 | 1) => {
+      const idx = sorted.findIndex((e) => e.id === ev.id);
+      const other = sorted[idx + dir];
+      if (!other) return;
+      const order = new Map(sorted.map((e, i) => [e.id, i * 10]));
+      order.set(ev.id, (idx + dir) * 10);
+      order.set(other.id, idx * 10);
+      update((proj) => ({
+        ...proj,
+        events: proj.events.map((e) => ({ ...e, order: order.get(e.id) })),
+      }));
+    };
+    const deleteEvent = (ev: TimelineEvent) => {
+      update((proj) => ({
+        ...proj,
+        events: proj.events.filter((e) => e.id !== ev.id),
+        trash: [{ id: uid(), kind: 'evento', label: ev.title, deletedAt: nowIso(), payload: ev }, ...proj.trash],
+      }));
+      showToast('Evento movido para a lixeira.');
+    };
     const eventForm = (existing?: TimelineEvent) => {
       let date = existing?.date ?? '';
       let title = existing?.title ?? '';
@@ -1544,7 +1660,7 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
             <button className="btn primary" onClick={() => {
               closeOverlay();
               update((proj) => {
-                const ev: TimelineEvent = { id: existing?.id ?? uid(), date: date.trim(), title: title.trim() || 'Sem título', description };
+                const ev: TimelineEvent = { ...existing, id: existing?.id ?? uid(), date: date.trim(), title: title.trim() || 'Sem título', description };
                 return { ...proj, events: existing ? proj.events.map((e) => (e.id === ev.id ? ev : e)) : [...proj.events, ev] };
               });
             }}>Salvar evento</button>
@@ -1552,44 +1668,63 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
         </Modal>,
       );
     };
+    const years = p.events.map((e) => yearOf(e.date)).filter((y): y is number => y !== null);
+    let lastDecade: number | null = null;
     return (
       <div className="content-page">
         {back('Tempo')}
+        <p className="muted small" style={{ marginTop: -6 }}>
+          {p.events.length} evento(s){years.length ? ` · ${Math.min(...years)} a ${Math.max(...years)}` : ' na linha do tempo'}
+        </p>
         <div className="search-row">
           <Search className="search-icon" size={18} strokeWidth={1.9} aria-hidden="true" />
-          <input type="search" placeholder="Buscar por data, pessoa ou lugar" aria-label="Buscar eventos"
+          <input type="search" placeholder="Buscar na cronologia..." aria-label="Buscar eventos"
             value={eventQuery} onChange={(e) => setEventQuery(e.target.value)} />
-          <button className="btn primary" onClick={() => eventForm()}><Plus size={18} strokeWidth={2} aria-hidden="true" /> Evento</button>
+          <button className="btn" onClick={() => eventForm()}><Plus size={18} strokeWidth={2} aria-hidden="true" /> Novo evento</button>
         </div>
-        <p className="muted small">{p.events.length} evento(s) na linha do tempo</p>
         {events.length === 0 ? <div className="empty">{q ? 'Nenhum evento encontrado.' : 'Nenhum evento registrado.'}</div>
-          : events.map((ev) => (
-            <div key={ev.id} className="list-row">
-              <div className="row-main">
-                <div className="row-title">{ev.date ? `${ev.date} — ` : ''}{ev.title}</div>
-                {ev.description && <div className="row-desc">{ev.description}</div>}
-              </div>
-              <button className="mini-btn" aria-label={`Opções de ${ev.title}`}
-                onClick={() =>
-                  setOverlay(
-                    <Sheet title={ev.title} onClose={closeOverlay} items={[
-                      { label: 'Editar evento', icon: Pencil, onClick: () => eventForm(ev) },
-                      {
-                        label: 'Mover para a lixeira', icon: Trash2, danger: true,
-                        onClick: () => {
-                          update((proj) => ({
-                            ...proj,
-                            events: proj.events.filter((e) => e.id !== ev.id),
-                            trash: [{ id: uid(), kind: 'evento', label: ev.title, deletedAt: nowIso(), payload: ev }, ...proj.trash],
-                          }));
-                          showToast('Evento movido para a lixeira.');
-                        },
-                      },
-                    ]} />,
-                  )
-                }><MoreHorizontal size={20} strokeWidth={1.9} aria-hidden="true" /></button>
+          : (
+            <div className="timeline">
+              {events.map((ev) => {
+                const year = yearOf(ev.date);
+                const decade = year !== null ? Math.floor(year / 10) * 10 : null;
+                const showDecade = decade !== null && decade !== lastDecade;
+                if (showDecade) lastDecade = decade;
+                return (
+                  <div key={ev.id}>
+                    {showDecade && <div className="timeline-decade">{decade}–{(decade as number) + 9}</div>}
+                    <div className="timeline-item">
+                      <span className="timeline-dot" aria-hidden="true" />
+                      <div className="timeline-main">
+                        <div className="timeline-head">
+                          <div className="timeline-date">{ev.date || 'Sem data'}</div>
+                          <button className="mini-btn" aria-label={`Opções de ${ev.title}`} data-tooltip="Opções"
+                            onClick={() =>
+                              setOverlay(
+                                <Sheet title={ev.title} onClose={closeOverlay} items={[
+                                  { label: 'Subir', icon: ArrowUp, onClick: () => moveEvent(ev, -1) },
+                                  { label: 'Descer', icon: ArrowDown, onClick: () => moveEvent(ev, 1) },
+                                  { label: 'Editar evento', icon: Pencil, onClick: () => eventForm(ev) },
+                                  { label: 'Mover para a lixeira', icon: Trash2, danger: true, onClick: () => deleteEvent(ev) },
+                                ]} />,
+                              )
+                            }><MoreHorizontal size={20} strokeWidth={1.9} aria-hidden="true" /></button>
+                        </div>
+                        <div className="timeline-title">{ev.title}</div>
+                        {ev.description && <div className="timeline-desc">{ev.description}</div>}
+                        <div className="timeline-actions">
+                          <button className="btn chip-btn" onClick={() => moveEvent(ev, -1)}><ArrowUp size={14} strokeWidth={2} aria-hidden="true" /> Subir</button>
+                          <button className="btn chip-btn" onClick={() => moveEvent(ev, 1)}><ArrowDown size={14} strokeWidth={2} aria-hidden="true" /> Descer</button>
+                          <button className="btn chip-btn" onClick={() => eventForm(ev)}><Pencil size={14} strokeWidth={2} aria-hidden="true" /> Editar</button>
+                          <button className="btn chip-btn danger" onClick={() => deleteEvent(ev)}><Trash2 size={14} strokeWidth={2} aria-hidden="true" /> Excluir</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-          ))}
+          )}
       </div>
     );
   }

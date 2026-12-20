@@ -674,3 +674,67 @@ img { max-width: 100%; }
   .format-strip::-webkit-scrollbar { display: none; }
   .fmt-btn { min-width: 36px; padding: 0 6px; flex: none; }
 }
+
+/* ===== 0.5.0: fichas mobile, espaço aproveitado, tempo, configurações ===== */
+/* Mobile: Fichas e Ferramentas ocupam o painel principal (antes o
+   lateral aparecia e tocar nas opções não mostrava nada). */
+@media (max-width: 759px) {
+  .workspace-body[data-tab='fichas'] .side-panel,
+  .workspace-body[data-tab='ferramentas'] .side-panel { display: none; }
+  .workspace-body[data-tab='fichas'] .main-panel,
+  .workspace-body[data-tab='ferramentas'] .main-panel { display: flex; }
+  .workspace-body[data-tab='estrutura'] .main-panel { display: none; }
+}
+/* Menos espaço lateral perdido em Ferramentas e demais telas */
+.content-page {
+  max-width: 1100px;
+  padding-left: calc(12px + var(--safe-left));
+  padding-right: calc(12px + var(--safe-right));
+}
+.side-panel { padding-left: calc(10px + var(--safe-left)); padding-right: 10px; }
+.library-page, .settings-page {
+  padding-left: calc(12px + var(--safe-left));
+  padding-right: calc(12px + var(--safe-right));
+}
+@media (min-width: 900px) {
+  .tools-panel .content-page { padding-left: 12px; padding-right: calc(12px + var(--safe-right)); }
+  .content-page { padding-left: calc(20px + var(--safe-left)); padding-right: calc(20px + var(--safe-right)); }
+}
+.library-brand-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.settings-page { max-width: 860px; }
+.settings-row { align-items: center; }
+.settings-row .btn { flex: none; }
+.switch { position: relative; display: inline-flex; flex: none; margin: 0; cursor: pointer; }
+.switch input { position: absolute; opacity: 0; width: 48px; height: 40px; margin: 0; cursor: pointer; }
+.switch span {
+  width: 48px; height: 28px; border-radius: 999px; background: var(--surface-2);
+  border: 1px solid var(--border); display: inline-block; position: relative; transition: background-color .15s ease;
+}
+.switch span::after {
+  content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px;
+  border-radius: 50%; background: var(--dim); transition: transform .15s ease, background-color .15s ease;
+}
+.switch input:checked + span { background: var(--accent-soft); border-color: var(--accent); }
+.switch input:checked + span::after { transform: translateX(20px); background: var(--accent); }
+.switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Linha do tempo: trilho à esquerda, bolinha dourada, décadas */
+.timeline { position: relative; margin-top: 6px; }
+.timeline::before {
+  content: ''; position: absolute; left: 7px; top: 8px; bottom: 8px;
+  width: 2px; background: var(--border); border-radius: 2px;
+}
+.timeline-decade {
+  position: relative; font-size: 13px; font-weight: 700; color: var(--dim);
+  letter-spacing: .04em; margin: 20px 0 10px 28px;
+}
+.timeline-decade:first-child { margin-top: 4px; }
+.timeline-item { position: relative; padding: 10px 0 14px 28px; }
+.timeline-dot {
+  position: absolute; left: 0; top: 16px; width: 16px; height: 16px;
+  border-radius: 50%; background: var(--accent); border: 3px solid var(--bg); z-index: 1;
+}
+.timeline-head { display: flex; align-items: center; gap: 8px; }
+.timeline-date { flex: 1; min-width: 0; color: var(--accent); font-weight: 700; font-size: 14.5px; overflow-wrap: anywhere; }
+.timeline-title { font-weight: 700; font-size: 16.5px; margin-top: 2px; overflow-wrap: anywhere; }
+.timeline-desc { color: var(--dim); font-size: 14px; margin-top: 4px; line-height: 1.5; overflow-wrap: anywhere; }
+.timeline-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }

@@ -7,9 +7,14 @@ importação com o Google Drive de cada usuário (módulo
 - **Biblioteca (página inicial) → menu ⋯ → Importar do Google Drive**:
   lista os livros da pasta **Scriptor** do Drive e importa o escolhido
   ou todos, sem sobrescrever livro existente sem perguntar.
-- **Biblioteca → menu ⋯ → Conectar/Sincronizar com o Google Drive**.
+- **Biblioteca → ícone de usuário (Configurações) → Conectar/Sincronizar com o Google Drive**.
 - **Ferramentas → Versões e backup**: conectar, **Sincronizar agora**,
-  sincronização automática opcional após salvar e desconectar.
+  sincronização manual e desconectar. A sincronização acontece ao conectar
+  e, depois, só de forma manual — salvo se a sincronização automática for
+  ligada em **Configurações** (desligada por padrão). Ao sincronizar, um aviso
+  confirma o horário do backup. Excluir um livro pergunta se a cópia do
+  Drive também deve ser excluída; se for mantida, o livro não volta sozinho
+  à biblioteca — só por importação manual.
 
 Para funcionar, a instalação precisa de um **client ID OAuth** de um
 projeto gratuito no Google Cloud. Sem ele, o aplicativo funciona
@@ -102,8 +107,8 @@ Ainda em **Credenciais → Criar credenciais → ID do cliente OAuth**:
     SHA-1 da variante `debug`.
   - **Release das releases do GitHub**: o APK publicado é assinado com
     a chave de debug gerada na automação. Para obter o SHA-1 dela,
-    baixe o `Scriptor-0.4.2-android.apk` da release e rode
-    `keytool -printcert -jarfile Scriptor-0.4.2-android.apk` (requer Java
+    baixe o `Scriptor-0.5.0-android.apk` da release e rode
+    `keytool -printcert -jarfile Scriptor-0.5.0-android.apk` (requer Java
     instalado), ou abra o APK no Android Studio. Atenção: se a chave
     de debug da automação mudar, o SHA-1 muda e precisa ser
     registrado de novo. Para distribuição séria, o ideal é assinar as

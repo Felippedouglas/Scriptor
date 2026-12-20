@@ -39,6 +39,8 @@ export interface TimelineEvent {
   date: string;
   title: string;
   description: string;
+  /** Ordem manual (Subir/Descer); ausente = ordem cronológica. */
+  order?: number;
 }
 
 export type TrashKind = 'estrutura' | 'ficha' | 'evento';

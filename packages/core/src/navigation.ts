@@ -6,7 +6,7 @@
 export interface BackState {
   overlayOpen: boolean;
   focusMode: boolean;
-  view: 'library' | 'projectTrash' | 'book';
+  view: 'library' | 'projectTrash' | 'settings' | 'book';
   tab: string;
   toolView: string;
   cardFilter: string | null;
@@ -23,7 +23,7 @@ export type BackAction =
 export function decideBack(state: BackState): BackAction {
   if (state.overlayOpen) return 'close-overlay';
   if (state.focusMode) return 'exit-focus';
-  if (state.view === 'projectTrash') return 'library';
+  if (state.view === 'projectTrash' || state.view === 'settings') return 'library';
   if (state.view === 'book') {
     // Tela interna de Ferramentas (incl. Fichas aberta por Ferramentas)
     // volta ao índice; sublista de Fichas volta à lista completa.
