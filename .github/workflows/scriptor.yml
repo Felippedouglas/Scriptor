@@ -129,11 +129,19 @@ jobs:
     - name: Gerar o Gradle Wrapper
       working-directory: apps/mobile/android
       run: gradle wrapper --gradle-version 9.8.2
+    - name: Preparar assinatura estável do APK
+      env:
+        ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      run: echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/scriptor-release.p12"
     - name: Compilar o APK
       working-directory: apps/mobile/android
-      run: ./gradlew assembleDebug
+      env:
+        ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/scriptor-release.p12
+        ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        ANDROID_KEY_ALIAS: scriptor
+      run: ./gradlew assembleRelease
     - name: Separar o APK com nome final
-      run: "mkdir -p release-assets\ncp apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk\
+      run: "mkdir -p release-assets\ncp apps/mobile/android/app/build/outputs/apk/release/app-release.apk\
         \ \\\n  release-assets/Scriptor-android.apk\nls -la release-assets\n"
     - uses: actions/upload-artifact@v4
       with:
