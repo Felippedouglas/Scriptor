@@ -107,7 +107,7 @@ jobs:
     - uses: actions/setup-java@v4
       with:
         distribution: temurin
-        java-version: '21'
+        java-version: '17'
     - name: Instalar plataforma Android 36 e aceitar licenças
       run: |
                 export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
