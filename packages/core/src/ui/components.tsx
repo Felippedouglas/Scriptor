@@ -1,9 +1,17 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { X, type LucideIcon } from 'lucide-react';
 import type { Project } from '../types';
 
+const COVER_COLORS = [
+  '#0b0e13', '#1d2733', '#2b2118', '#1e2b22',
+  '#2b1e2e', '#33241a', '#14202b', '#3a2c14',
+];
+
 export function Cover({ project }: { project: Project }) {
+  const seed = [...(project.id + project.title)].reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+  const background = COVER_COLORS[seed % COVER_COLORS.length];
   return (
-    <div className="cover" aria-hidden="true">
+    <div className="cover" aria-hidden="true" style={project.coverDataUrl ? undefined : { background }}>
       {project.coverDataUrl ? (
         <img src={project.coverDataUrl} alt="" />
       ) : (
@@ -18,7 +26,9 @@ export function Cover({ project }: { project: Project }) {
 
 export interface SheetItem {
   label: string;
-  icon?: string;
+  icon?: LucideIcon;
+  /** Texto discreto à direita (contagem, tema atual etc.). */
+  detail?: string;
   danger?: boolean;
   onClick: () => void;
 }
@@ -36,7 +46,7 @@ export function Sheet({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    ref.current?.querySelector<HTMLElement>('button')?.focus();
+    ref.current?.querySelector<HTMLElement>('.sheet-item, input, select, textarea, button')?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -53,20 +63,29 @@ export function Sheet({
         ref={ref}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="sheet-title">{title}</div>
-        {items?.map((item) => (
-          <button
-            key={item.label}
-            className={`sheet-item${item.danger ? ' danger' : ''}`}
-            onClick={() => {
-              onClose();
-              item.onClick();
-            }}
-          >
-            <span aria-hidden="true">{item.icon ?? '•'}</span>
-            <span>{item.label}</span>
+        <div className="sheet-head">
+          <div className="sheet-title">{title}</div>
+          <button className="mini-btn" aria-label="Fechar" title="Fechar" onClick={onClose}>
+            <X size={19} strokeWidth={1.9} aria-hidden="true" />
           </button>
-        ))}
+        </div>
+        {items?.map((item) => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.label}
+              className={`sheet-item${item.danger ? ' danger' : ''}`}
+              onClick={() => {
+                onClose();
+                item.onClick();
+              }}
+            >
+              {Icon && <Icon className="sheet-item-icon" size={18} strokeWidth={2} aria-hidden="true" />}
+              <span className="sheet-item-label">{item.label}</span>
+              {item.detail && <span className="sheet-item-detail">{item.detail}</span>}
+            </button>
+          );
+        })}
         {children}
       </div>
     </div>
@@ -98,7 +117,12 @@ export function Modal({
         aria-label={title}
         onClick={(e) => e.stopPropagation()}
       >
-        <h2 style={{ fontSize: 20 }}>{title}</h2>
+        <div className="modal-head">
+          <h2 style={{ fontSize: 20 }}>{title}</h2>
+          <button className="mini-btn" aria-label="Fechar" title="Fechar" onClick={onClose}>
+            <X size={19} strokeWidth={1.9} aria-hidden="true" />
+          </button>
+        </div>
         {children}
       </div>
     </div>

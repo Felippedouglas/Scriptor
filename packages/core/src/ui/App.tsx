@@ -1,4 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  AlignCenter, AlignLeft, AlignRight, ArchiveRestore, ArrowDown, ArrowLeft, ArrowUp,
+  Bold, Book, Bookmark, BookOpen, ChevronRight, Clock, Copy, Download, FileText, Focus,
+  History, ImagePlus, Italic, Layers, MapPin, Minus, Moon, MoreHorizontal, NotebookPen,
+  PanelLeft, PenLine, Pencil, Plus, Quote, RotateCcw, Save, Search, SeparatorHorizontal,
+  Sun, Trash2, Upload, User, Wrench, X, type LucideIcon,
+} from 'lucide-react';
 import type {
   AppState, BookNode, Card, CardType, IndentSize, NodeType, Project, SceneStatus, TimelineEvent, TrashItem,
 } from '../types';
@@ -7,18 +14,23 @@ import { LocalStorageAdapter, type StorageAdapter } from '../storage';
 import { parseBackup, prepareImportedProject, serializeBackup } from '../backup';
 import {
   countOccurrences, countWords, descendantsOf, exportMarkdown, exportTxt, formatDateTime,
-  orderedNodes, projectWordCount, replaceInProject, slugify,
+  orderedNodes, projectFromManuscript, projectWordCount, replaceInProject, slugify,
 } from '../text';
 import { ConfirmModal, Cover, Modal, Sheet, downloadFile, fileToCoverDataUrl } from './components';
+import {
+  GoogleDriveClient, decideSync, getGoogleClientId,
+  type DriveBackupFile, type SyncBaseline,
+} from '../drive';
 
 type View = { kind: 'library' } | { kind: 'projectTrash' } | { kind: 'book'; id: string };
 type Tab = 'estrutura' | 'editor' | 'fichas' | 'ferramentas';
+interface DriveConflict { project: Project; file: DriveBackupFile }
 type ToolView = 'indice' | 'livro' | 'tempo' | 'fichas' | 'buscar' | 'versoes' | 'exportar' | 'lixeira';
 
-const CARD_LABELS: Record<CardType, { plural: string; singular: string; icon: string; desc: string }> = {
-  personagem: { plural: 'Personagens', singular: 'Personagem', icon: '◉', desc: 'Quem vive a história' },
-  local: { plural: 'Locais', singular: 'Local', icon: '⌖', desc: 'Onde a história acontece' },
-  nota: { plural: 'Notas', singular: 'Nota', icon: '✎', desc: 'Ideias e referências' },
+const CARD_LABELS: Record<CardType, { plural: string; singular: string; icon: LucideIcon; desc: string }> = {
+  personagem: { plural: 'Personagens', singular: 'Personagem', icon: User, desc: 'Perfis, objetivos e conflitos' },
+  local: { plural: 'Locais', singular: 'Local', icon: MapPin, desc: 'Cenários, regras e atmosfera' },
+  nota: { plural: 'Notas', singular: 'Nota', icon: NotebookPen, desc: 'Ideias, regras e lembretes' },
 };
 const STATUS_LABELS: Record<SceneStatus, string> = { rascunho: 'Rascunho', revisao: 'Em revisão', final: 'Final' };
 const INDENT_LABELS: Record<IndentSize, string> = { nenhum: 'Sem recuo', pequeno: 'Pequeno', medio: 'Médio', grande: 'Grande' };
@@ -38,6 +50,29 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   const saveTimer = useRef<number | undefined>(undefined);
   const toastTimer = useRef<number | undefined>(undefined);
 
+  /* Google Drive (backup/sincronização no Drive do próprio usuário) */
+  const driveClientId = getGoogleClientId();
+  const driveClient = useRef<GoogleDriveClient | null>(null);
+  const driveSyncing = useRef(false);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const [driveConnected, setDriveConnected] = useState(false);
+  const [driveSyncingUi, setDriveSyncingUi] = useState(false);
+  const [drivePrefs, setDrivePrefs] = useState<{
+    autoSync: boolean; lastSyncAt: string | null; baselines: Record<string, SyncBaseline>;
+  }>(() => {
+    try {
+      const raw = localStorage.getItem('scriptor-drive-v1');
+      if (raw) return { autoSync: true, lastSyncAt: null, baselines: {}, ...JSON.parse(raw) };
+    } catch { /* estado inicial abaixo */ }
+    return { autoSync: true, lastSyncAt: null, baselines: {} };
+  });
+  const drivePrefsRef = useRef(drivePrefs);
+  drivePrefsRef.current = drivePrefs;
+  useEffect(() => {
+    try { localStorage.setItem('scriptor-drive-v1', JSON.stringify(drivePrefs)); } catch { /* sem persistência */ }
+  }, [drivePrefs]);
+
   useEffect(() => {
     document.documentElement.dataset.theme = state.theme;
     window.clearTimeout(saveTimer.current);
@@ -50,7 +85,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   const showToast = (msg: string) => {
     setToast(msg);
     window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(''), 3200);
+    toastTimer.current = window.setTimeout(() => setToast(''), 6000);
   };
   const closeOverlay = () => setOverlay(null);
 
@@ -63,6 +98,164 @@ export function App({ storage }: { storage?: StorageAdapter }) {
     }));
 
   const project = view.kind === 'book' ? state.projects.find((p) => p.id === view.id) : undefined;
+
+  const resolveDriveConflict = async (conflict: DriveConflict, choice: 'local' | 'drive' | 'both') => {
+    const client = driveClient.current;
+    if (!client) return;
+    try {
+      if (choice === 'drive' || choice === 'both') {
+        const remote = await client.downloadBackup(conflict.file);
+        if (choice === 'drive') {
+          setState((st) => ({
+            ...st,
+            projects: st.projects.map((x) => (x.id === remote.id ? remote : x)),
+          }));
+          setDrivePrefs((d) => ({
+            ...d,
+            baselines: {
+              ...d.baselines,
+              [remote.id]: { localUpdatedAt: remote.updatedAt, remoteModifiedTime: conflict.file.modifiedTime },
+            },
+          }));
+        } else {
+          const copy = prepareImportedProject(
+            remote,
+            new Set(stateRef.current.projects.map((x) => x.id)),
+          );
+          setState((st) => ({ ...st, projects: [copy, ...st.projects] }));
+        }
+      }
+      if (choice === 'local' || choice === 'both') {
+        const uploaded = await client.uploadBackup(conflict.project, conflict.file.fileId);
+        setDrivePrefs((d) => ({
+          ...d,
+          baselines: {
+            ...d.baselines,
+            [conflict.project.id]: {
+              localUpdatedAt: conflict.project.updatedAt,
+              remoteModifiedTime: uploaded.modifiedTime,
+            },
+          },
+        }));
+      }
+      showToast('Conflito resolvido.');
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Falha na sincronização com o Google Drive.');
+    }
+  };
+
+  const showDriveConflicts = (conflicts: DriveConflict[]) => {
+    if (conflicts.length === 0) return;
+    const [first, ...rest] = conflicts;
+    const next = () => (rest.length ? showDriveConflicts(rest) : closeOverlay());
+    setOverlay(
+      <Modal title="Versões diferentes" onClose={closeOverlay}>
+        <p className="muted">
+          "{first.project.title}" foi alterado neste aparelho e no Google Drive.
+          Nenhuma versão foi sobrescrita. Escolha o que manter:
+        </p>
+        <div className="drive-conflict-actions">
+          <button className="btn" onClick={() => { next(); void resolveDriveConflict(first, 'local'); }}>
+            Manter a deste aparelho
+          </button>
+          <button className="btn" onClick={() => { next(); void resolveDriveConflict(first, 'drive'); }}>
+            Usar a do Google Drive
+          </button>
+          <button className="btn primary" onClick={() => { next(); void resolveDriveConflict(first, 'both'); }}>
+            Manter as duas
+          </button>
+        </div>
+      </Modal>,
+    );
+  };
+
+  const syncDrive = async (options: { connect?: boolean; silent?: boolean } = {}) => {
+    if (!driveClientId || driveSyncing.current) return;
+    driveSyncing.current = true;
+    setDriveSyncingUi(true);
+    try {
+      driveClient.current ??= new GoogleDriveClient(driveClientId);
+      const client = driveClient.current;
+      if (!client.connected) await client.connect(options.connect ?? false);
+      setDriveConnected(true);
+      const remoteFiles = await client.listBackups();
+      const remoteByProject = new Map(remoteFiles.map((f) => [f.projectId, f]));
+      const localProjects = stateRef.current.projects.filter((x) => !x.deletedAt);
+      const baselines = { ...drivePrefsRef.current.baselines };
+      const conflicts: DriveConflict[] = [];
+      let changed = 0;
+
+      for (const local of localProjects) {
+        const remote = remoteByProject.get(local.id);
+        const decision = decideSync({
+          localUpdatedAt: local.updatedAt,
+          remoteModifiedTime: remote?.modifiedTime ?? null,
+          baseline: baselines[local.id],
+        });
+        if (decision === 'upload') {
+          const uploaded = await client.uploadBackup(local, remote?.fileId);
+          baselines[local.id] = {
+            localUpdatedAt: local.updatedAt,
+            remoteModifiedTime: uploaded.modifiedTime,
+          };
+          changed++;
+        } else if (decision === 'download' && remote) {
+          const downloaded = await client.downloadBackup(remote);
+          setState((st) => ({
+            ...st,
+            projects: st.projects.map((x) => (x.id === downloaded.id ? downloaded : x)),
+          }));
+          baselines[local.id] = {
+            localUpdatedAt: downloaded.updatedAt,
+            remoteModifiedTime: remote.modifiedTime,
+          };
+          changed++;
+        } else if (decision === 'conflict' && remote) {
+          conflicts.push({ project: local, file: remote });
+        }
+      }
+      // Livros que só existem no Drive entram na biblioteca.
+      const localIds = new Set(localProjects.map((x) => x.id));
+      for (const remote of remoteFiles) {
+        if (localIds.has(remote.projectId)) continue;
+        const downloaded = await client.downloadBackup(remote);
+        setState((st) => ({ ...st, projects: [downloaded, ...st.projects] }));
+        baselines[downloaded.id] = {
+          localUpdatedAt: downloaded.updatedAt,
+          remoteModifiedTime: remote.modifiedTime,
+        };
+        changed++;
+      }
+      setDrivePrefs((d) => ({ ...d, baselines, lastSyncAt: nowIso() }));
+      if (conflicts.length) showDriveConflicts(conflicts);
+      else if (!options.silent) {
+        showToast(changed ? 'Sincronização concluída.' : 'Tudo sincronizado com o Google Drive.');
+      }
+    } catch (e) {
+      if (!options.silent) {
+        showToast(e instanceof Error ? e.message : 'Falha na sincronização com o Google Drive.');
+      }
+    } finally {
+      driveSyncing.current = false;
+      setDriveSyncingUi(false);
+    }
+  };
+
+  const disconnectDrive = () => {
+    driveClient.current?.disconnect();
+    setDriveConnected(false);
+    showToast('Google Drive desconectado.');
+  };
+
+  // Sincronização automática opcional após salvar (atraso curto).
+  const driveAutoTimer = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (!driveConnected || !drivePrefs.autoSync || !driveClientId) return;
+    window.clearTimeout(driveAutoTimer.current);
+    driveAutoTimer.current = window.setTimeout(() => void syncDrive({ silent: true }), 6000);
+    return () => window.clearTimeout(driveAutoTimer.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.projects, driveConnected, drivePrefs.autoSync, driveClientId]);
 
   const openBook = (id: string) => {
     setView({ kind: 'book', id });
@@ -79,6 +272,18 @@ export function App({ storage }: { storage?: StorageAdapter }) {
       showToast(`Livro importado: ${prepared.title}`);
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Arquivo inválido.');
+    }
+  };
+
+  const importManuscriptFile = async (file: File) => {
+    try {
+      const text = await file.text();
+      const project = projectFromManuscript(file.name.replace(/\.[^.]+$/, ''), text);
+      setState((s) => ({ ...s, projects: [project, ...s.projects] }));
+      showToast(`Manuscrito importado: ${project.title}`);
+      openBook(project.id);
+    } catch {
+      showToast('Arquivo inválido.');
     }
   };
 
@@ -128,9 +333,9 @@ export function App({ storage }: { storage?: StorageAdapter }) {
         title={p.title}
         onClose={closeOverlay}
         items={[
-          { label: 'Abrir livro', icon: '▸', onClick: () => openBook(p.id) },
+          { label: 'Abrir livro', icon: BookOpen, onClick: () => openBook(p.id) },
           {
-            label: 'Duplicar livro', icon: '⧉',
+            label: 'Duplicar livro', icon: Copy,
             onClick: () => {
               const copy = structuredClone(p);
               copy.id = uid();
@@ -143,7 +348,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
             },
           },
           {
-            label: 'Mover para a lixeira', icon: '🗑', danger: true,
+            label: 'Mover para a lixeira', icon: Trash2, danger: true,
             onClick: () =>
               setOverlay(
                 <ConfirmModal
@@ -169,10 +374,16 @@ export function App({ storage }: { storage?: StorageAdapter }) {
         title="Opções"
         onClose={closeOverlay}
         items={[
-          { label: 'Importar backup', icon: '⇩', onClick: () => pickFile('.json,application/json', importBackupFile) },
-          { label: 'Lixeira', icon: '🗑', onClick: () => setView({ kind: 'projectTrash' }) },
+          { label: 'Importar manuscrito', icon: Upload, onClick: () => pickFile('.txt,.md,.markdown,text/plain,text/markdown', importManuscriptFile) },
+          { label: 'Importar backup', icon: History, onClick: () => pickFile('.json,application/json', importBackupFile) },
           {
-            label: state.theme === 'dark' ? 'Tema claro' : 'Tema escuro', icon: '◐',
+            label: 'Lixeira', icon: Trash2,
+            detail: String(state.projects.filter((p) => p.deletedAt).length),
+            onClick: () => setView({ kind: 'projectTrash' }),
+          },
+          {
+            label: state.theme === 'dark' ? 'Tema claro' : 'Tema escuro', icon: state.theme === 'dark' ? Sun : Moon,
+            detail: `Tema atual: ${state.theme === 'dark' ? 'escuro' : 'claro'}`,
             onClick: () => setState((s) => ({ ...s, theme: s.theme === 'dark' ? 'light' : 'dark' })),
           },
         ]}
@@ -182,19 +393,26 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   const renderLibrary = () => {
     const books = state.projects.filter((p) => !p.deletedAt);
     return (
-      <div className="page">
-        <div className="eyebrow">SCRIPTOR</div>
-        <h1 style={{ fontSize: 40, marginTop: 6 }}>Biblioteca</h1>
-        <p className="muted" style={{ maxWidth: 640 }}>
-          Aplicativo para escrever livros, com estrutura, editor, fichas, linha do tempo,
-          backup automático e exportação.
-        </p>
-        <div className="library-head">
-          <button className="btn primary" onClick={newBookModal}>+ Novo livro</button>
-          <button className="icon-btn" aria-label="Opções da biblioteca" title="Opções" onClick={libraryMenu}>⋯</button>
+      <div className="page library-page">
+        <div className="library-top">
+          <div className="library-heading">
+            <div className="eyebrow">SCRIPTOR</div>
+            <h1 className="library-title">Biblioteca</h1>
+            <p className="library-desc">
+              Aplicativo para escrever livros, com estrutura, editor, fichas, linha do tempo,
+              backup automático e exportação.
+            </p>
+          </div>
+          <div className="library-actions">
+            <button className="btn primary" onClick={newBookModal}><Plus size={17} strokeWidth={2} aria-hidden="true" /> Novo livro</button>
+            <button className="icon-btn bordered" aria-label="Opções da biblioteca" title="Opções" onClick={libraryMenu}><MoreHorizontal size={19} strokeWidth={2} aria-hidden="true" /></button>
+          </div>
         </div>
         {books.length === 0 ? (
-          <div className="empty">Nenhum livro na biblioteca.</div>
+          <div className="empty-box">
+            <BookOpen size={36} strokeWidth={1.6} aria-hidden="true" />
+            <div className="empty-title">Nenhum projeto</div>
+          </div>
         ) : (
           <div className="book-grid">
             {books.map((p) => (
@@ -209,7 +427,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                     <div className="book-date">Editado {formatDateTime(p.updatedAt)}</div>
                   </div>
                   <button className="mini-btn" aria-label={`Opções de ${p.title}`} title="Opções"
-                    onClick={(e) => { e.stopPropagation(); bookMenu(p); }}>⋯</button>
+                    onClick={(e) => { e.stopPropagation(); bookMenu(p); }}><MoreHorizontal size={19} strokeWidth={2} aria-hidden="true" /></button>
                 </div>
               </div>
             ))}
@@ -224,9 +442,11 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   const renderProjectTrash = () => {
     const trashed = state.projects.filter((p) => p.deletedAt);
     return (
-      <div className="page">
+      <div className="page trash-page">
         <div className="back-row">
-          <button className="icon-btn" aria-label="Voltar à biblioteca" onClick={() => setView({ kind: 'library' })}>←</button>
+          <button className="btn back-pill" aria-label="Voltar à biblioteca" onClick={() => setView({ kind: 'library' })}>
+            <ArrowLeft size={17} strokeWidth={2} aria-hidden="true" /> <span className="back-pill-label">Biblioteca</span>
+          </button>
           <div style={{ flex: 1 }} />
           <button className="btn danger" disabled={trashed.length === 0}
             onClick={() =>
@@ -237,15 +457,19 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                   onConfirm={() => setState((s) => ({ ...s, projects: s.projects.filter((p) => !p.deletedAt) }))} />,
               )
             }>
-            🗑 Limpar lixeira
+            <Trash2 size={17} strokeWidth={2} aria-hidden="true" /> Limpar lixeira
           </button>
         </div>
-        <h1 style={{ fontSize: 34 }}>🗑 Lixeira</h1>
+        <h1 className="page-title-icon" style={{ fontSize: 34 }}><Trash2 size={29} strokeWidth={1.8} aria-hidden="true" /> Lixeira</h1>
         <p className="muted">{trashed.length} {trashed.length === 1 ? 'projeto excluído' : 'projetos excluídos'} · restauração disponível até a exclusão definitiva.</p>
         {trashed.length === 0 ? (
-          <div className="empty">Lixeira vazia.</div>
+          <div className="empty-box">
+            <span className="index-icon"><Trash2 size={20} strokeWidth={2} aria-hidden="true" /></span>
+            <div className="empty-title">Lixeira vazia</div>
+          </div>
         ) : (
-          trashed.map((p) => (
+          <div className="trash-grid">
+          {trashed.map((p) => (
             <div key={p.id} className="list-row">
               {p.coverDataUrl
                 ? <img className="trash-cover" src={p.coverDataUrl} alt="" />
@@ -258,9 +482,9 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                 onClick={() =>
                   setOverlay(
                     <Sheet title={p.title} onClose={closeOverlay} items={[
-                      { label: 'Restaurar livro', icon: '↩', onClick: () => { updateProject(p.id, (x) => ({ ...x, deletedAt: null })); showToast('Livro restaurado.'); } },
+                      { label: 'Restaurar livro', icon: RotateCcw, onClick: () => { updateProject(p.id, (x) => ({ ...x, deletedAt: null })); showToast('Livro restaurado.'); } },
                       {
-                        label: 'Excluir definitivamente', icon: '🗑', danger: true,
+                        label: 'Excluir definitivamente', icon: Trash2, danger: true,
                         onClick: () =>
                           setOverlay(
                             <ConfirmModal title="Excluir definitivamente"
@@ -271,9 +495,10 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                       },
                     ]} />,
                   )
-                }>⋯</button>
+                }><MoreHorizontal size={19} strokeWidth={2} aria-hidden="true" /></button>
             </div>
-          ))
+          ))}
+          </div>
         )}
       </div>
     );
@@ -316,8 +541,31 @@ export function App({ storage }: { storage?: StorageAdapter }) {
       back={() => setView({ kind: 'library' })}
       overlay={overlay}
       toast={toast}
+      drive={{
+        configured: Boolean(driveClientId),
+        connected: driveConnected,
+        syncing: driveSyncingUi,
+        lastSyncAt: drivePrefs.lastSyncAt,
+        autoSync: drivePrefs.autoSync,
+        setAutoSync: (autoSync) => setDrivePrefs((d) => ({ ...d, autoSync })),
+        connect: () => void syncDrive({ connect: true }),
+        syncNow: () => void syncDrive({ connect: true }),
+        disconnect: disconnectDrive,
+      }}
     />
   );
+}
+
+export interface DriveUi {
+  configured: boolean;
+  connected: boolean;
+  syncing: boolean;
+  lastSyncAt: string | null;
+  autoSync: boolean;
+  setAutoSync: (value: boolean) => void;
+  connect: () => void;
+  syncNow: () => void;
+  disconnect: () => void;
 }
 
 interface WorkspaceProps {
@@ -336,10 +584,12 @@ interface WorkspaceProps {
   theme: string; toggleTheme: () => void;
   back: () => void;
   overlay: ReactNode; toast: string;
+  drive: DriveUi;
 }
 
 function Workspace(props: WorkspaceProps) {
   const { project: p, update, setOverlay, closeOverlay, showToast } = props;
+  const [panelOpen, setPanelOpen] = useState(true);
   const scenes = p.nodes.filter((n) => n.type === 'scene');
   const scene = scenes.find((n) => n.id === props.sceneId) ?? scenes[0];
   const editorRef = useRef<HTMLDivElement>(null);
@@ -417,6 +667,21 @@ function Workspace(props: WorkspaceProps) {
     });
   };
 
+  const addNamedChapter = (title: string) => {
+    const siblings = p.nodes.filter((n) => n.parentId === null);
+    const chapter: BookNode = {
+      id: uid(), parentId: null, type: 'chapter', title, content: '', status: 'rascunho',
+      order: siblings.length ? Math.max(...siblings.map((x) => x.order)) + 1 : 0,
+    };
+    const sceneNode: BookNode = {
+      id: uid(), parentId: chapter.id, type: 'scene', title: 'Cena 1',
+      content: '<p></p>', status: 'rascunho', order: 0,
+    };
+    update((proj) => ({ ...proj, nodes: [...proj.nodes, chapter, sceneNode] }));
+    props.setSceneId(sceneNode.id);
+    props.setTab('editor');
+  };
+
   const moveNode = (node: BookNode, dir: -1 | 1) => {
     update((proj) => {
       const siblings = proj.nodes.filter((n) => n.parentId === node.parentId).sort((a, b) => a.order - b.order);
@@ -445,20 +710,20 @@ function Workspace(props: WorkspaceProps) {
     setOverlay(
       <Sheet title={node.title} onClose={closeOverlay} items={[
         ...(node.type !== 'scene'
-          ? [{ label: 'Nova cena aqui', icon: '+', onClick: () => addNode('scene', node.id) }]
+          ? [{ label: 'Nova cena aqui', icon: Plus, onClick: () => addNode('scene', node.id) }]
           : []),
         ...(node.type === 'part'
-          ? [{ label: 'Novo capítulo aqui', icon: '+', onClick: () => addNode('chapter', node.id) }]
+          ? [{ label: 'Novo capítulo aqui', icon: Plus, onClick: () => addNode('chapter', node.id) }]
           : []),
         {
-          label: 'Renomear', icon: '✎',
+          label: 'Renomear', icon: Pencil,
           onClick: () => promptModal('Renomear', 'Nome', node.title, (title) => {
             if (title) update((proj) => ({ ...proj, nodes: proj.nodes.map((n) => (n.id === node.id ? { ...n, title } : n)) }));
           }),
         },
-        { label: 'Mover para cima', icon: '↑', onClick: () => moveNode(node, -1) },
-        { label: 'Mover para baixo', icon: '↓', onClick: () => moveNode(node, 1) },
-        { label: 'Mover para a lixeira', icon: '🗑', danger: true, onClick: () => deleteNode(node) },
+        { label: 'Mover para cima', icon: ArrowUp, onClick: () => moveNode(node, -1) },
+        { label: 'Mover para baixo', icon: ArrowDown, onClick: () => moveNode(node, 1) },
+        { label: 'Mover para a lixeira', icon: Trash2, danger: true, onClick: () => deleteNode(node) },
       ]} />,
     );
 
@@ -475,35 +740,60 @@ function Workspace(props: WorkspaceProps) {
   const renderStructure = () => (
     <div>
       <div className="panel-head">
-        <h2 style={{ fontSize: 19 }}>Estrutura</h2>
+        <h2 className="panel-title">Estrutura</h2>
+        <span className="muted small">{projectWordCount(p)} palavras</span>
         <button className="icon-btn" aria-label="Adicionar à estrutura" title="Adicionar"
           onClick={() =>
             setOverlay(
               <Sheet title="Adicionar" onClose={closeOverlay} items={[
-                { label: 'Nova parte', icon: '+', onClick: () => addNode('part', null) },
-                { label: 'Novo capítulo', icon: '+', onClick: () => addNode('chapter', null) },
-                { label: 'Nova cena', icon: '+', onClick: () => addNode('scene', null) },
+                { label: 'Nova parte', icon: Plus, onClick: () => addNode('part', null) },
+                { label: 'Novo capítulo', icon: Plus, onClick: () => addNode('chapter', null) },
+                { label: 'Nova cena', icon: Plus, onClick: () => addNode('scene', null) },
               ]} />,
             )
-          }>+</button>
+          }><Plus size={20} strokeWidth={1.9} aria-hidden="true" /></button>
       </div>
       {orderedNodes(p.nodes).map((node) => (
         <div key={node.id} className={`tree-row ${node.type}${scene?.id === node.id ? ' selected' : ''}`}
-          style={{ paddingLeft: 8 + depthOf(node) * 18 }}>
+          style={{ paddingLeft: 8 + depthOf(node) * 14 }}>
+          <span className={`tree-type-icon ${node.type}`} aria-hidden="true">
+            {node.type === 'part' ? <Layers size={15} strokeWidth={2} />
+              : node.type === 'chapter'
+                ? (/^(prólogo|epílogo)/i.test(node.title)
+                  ? <Bookmark size={15} strokeWidth={2} />
+                  : <BookOpen size={15} strokeWidth={2} />)
+                : <FileText size={15} strokeWidth={2} />}
+          </span>
           <button className="row-title" style={{ background: 'none', border: 'none', color: 'inherit', textAlign: 'left', padding: 0, font: 'inherit' }}
             onClick={() => {
               if (node.type === 'scene') { props.setSceneId(node.id); props.setTab('editor'); }
             }}>
             {node.title}
           </button>
+          {node.type === 'scene' && <span className="muted small tree-words">{countWords(node.content)} pal.</span>}
           {node.type === 'scene' && <span className={`status-dot ${node.status}`} title={STATUS_LABELS[node.status]} />}
           <span className="row-actions">
-            <button className="mini-btn" aria-label={`Opções de ${node.title}`} onClick={() => nodeMenu(node)}>⋯</button>
+            <button className="mini-btn" aria-label={`Opções de ${node.title}`} onClick={() => nodeMenu(node)}><MoreHorizontal size={20} strokeWidth={1.9} aria-hidden="true" /></button>
           </span>
         </div>
       ))}
       {p.nodes.length === 0 && <div className="empty">Estrutura vazia.</div>}
-      <p className="muted small" style={{ marginTop: 16 }}>{projectWordCount(p)} palavras no livro</p>
+      <div className="structure-footer">
+        <button className="btn" onClick={() => addNode('chapter', null)}>
+          <Plus size={16} strokeWidth={2} aria-hidden="true" /> Capítulo
+        </button>
+        <button className="icon-btn" aria-label="Adicionar à estrutura" title="Adicionar"
+          onClick={() =>
+            setOverlay(
+              <Sheet title="Adicionar" onClose={closeOverlay} items={[
+                { label: 'Nova parte', icon: Layers, onClick: () => addNode('part', null) },
+                { label: 'Novo capítulo', icon: BookOpen, onClick: () => addNode('chapter', null) },
+                { label: 'Prólogo', icon: Bookmark, onClick: () => addNamedChapter('Prólogo') },
+                { label: 'Epílogo', icon: Bookmark, onClick: () => addNamedChapter('Epílogo') },
+              ]} />,
+            )
+          }><MoreHorizontal size={19} strokeWidth={2} aria-hidden="true" /></button>
+      </div>
     </div>
   );
 
@@ -514,8 +804,8 @@ function Workspace(props: WorkspaceProps) {
     setOverlay(
       <Sheet title="Opções" onClose={closeOverlay}>
         <div className="sheet-section">Formatação</div>
-        <button className="sheet-item" onClick={() => { closeOverlay(); exec('formatBlock', 'blockquote'); }}><span>❝</span>Citação</button>
-        <button className="sheet-item" onClick={() => { closeOverlay(); exec('insertHTML', '<hr><p></p>'); }}><span>―</span>Separador</button>
+        <button className="sheet-item" onClick={() => { closeOverlay(); exec('formatBlock', 'blockquote'); }}><Quote className="sheet-item-icon" size={20} strokeWidth={1.8} aria-hidden="true" />Citação</button>
+        <button className="sheet-item" onClick={() => { closeOverlay(); exec('insertHTML', '<hr><p></p>'); }}><Minus className="sheet-item-icon" size={20} strokeWidth={1.8} aria-hidden="true" />Separador</button>
         <div className="sheet-section">Texto</div>
         <label>Fonte do livro</label>
         <select value={p.settings.font} onChange={(e) => update((proj) => ({ ...proj, settings: { ...proj.settings, font: e.target.value } }))}>
@@ -537,8 +827,13 @@ function Workspace(props: WorkspaceProps) {
           {(Object.keys(STATUS_LABELS) as SceneStatus[]).map((k) => <option key={k} value={k}>{STATUS_LABELS[k]}</option>)}
         </select>
         <div className="sheet-sep" />
-        <button className="sheet-item" onClick={() => { closeOverlay(); props.setFocusMode(true); }}><span>◎</span>Modo foco</button>
-        <button className="sheet-item" onClick={props.toggleTheme}><span>◐</span>{props.theme === 'dark' ? 'Tema claro' : 'Tema escuro'}</button>
+        <button className="sheet-item" onClick={() => { closeOverlay(); props.setFocusMode(true); }}><Focus className="sheet-item-icon" size={20} strokeWidth={1.8} aria-hidden="true" />Modo foco</button>
+        <button className="sheet-item" onClick={props.toggleTheme}>{props.theme === 'dark'
+          ? <Sun className="sheet-item-icon" size={20} strokeWidth={1.8} aria-hidden="true" />
+          : <Moon className="sheet-item-icon" size={20} strokeWidth={1.8} aria-hidden="true" />}
+          {props.theme === 'dark' ? 'Tema claro' : 'Tema escuro'}
+          <span className="sheet-item-detail">Tema atual: {props.theme === 'dark' ? 'escuro' : 'claro'}</span>
+        </button>
       </Sheet>,
     );
   };
@@ -546,15 +841,17 @@ function Workspace(props: WorkspaceProps) {
   const renderEditor = () => (
     <>
       <div className="format-strip" role="toolbar" aria-label="Formatação">
-        <button className="fmt-btn" aria-label="Negrito" title="Negrito" onClick={() => exec('bold')}><strong>B</strong></button>
-        <button className="fmt-btn" aria-label="Itálico" title="Itálico" onClick={() => exec('italic')}><em>I</em></button>
+        <button className="fmt-btn" aria-label="Negrito" title="Negrito" onClick={() => exec('bold')}><Bold size={17} strokeWidth={2} aria-hidden="true" /></button>
+        <button className="fmt-btn" aria-label="Itálico" title="Itálico" onClick={() => exec('italic')}><Italic size={17} strokeWidth={2} aria-hidden="true" /></button>
+        <button className="fmt-btn pc-only" aria-label="Citação" title="Citação" onClick={() => exec('formatBlock', 'blockquote')}><Quote size={17} strokeWidth={2} aria-hidden="true" /></button>
+        <button className="fmt-btn pc-only" aria-label="Separador" title="Separador" onClick={() => exec('insertHTML', '<hr><p></p>')}><SeparatorHorizontal size={17} strokeWidth={2} aria-hidden="true" /></button>
         <span className="sep" />
-        <button className="fmt-btn" aria-label="Alinhar à esquerda" title="Alinhar à esquerda" onClick={() => align('left')}>☰</button>
-        <button className="fmt-btn" aria-label="Centralizar" title="Centralizar" onClick={() => align('center')}>≡</button>
-        <button className="fmt-btn" aria-label="Alinhar à direita" title="Alinhar à direita" onClick={() => align('right')}>☷</button>
+        <button className="fmt-btn" aria-label="Alinhar à esquerda" title="Alinhar à esquerda" onClick={() => align('left')}><AlignLeft size={17} strokeWidth={2} aria-hidden="true" /></button>
+        <button className="fmt-btn" aria-label="Centralizar" title="Centralizar" onClick={() => align('center')}><AlignCenter size={17} strokeWidth={2} aria-hidden="true" /></button>
+        <button className="fmt-btn" aria-label="Alinhar à direita" title="Alinhar à direita" onClick={() => align('right')}><AlignRight size={17} strokeWidth={2} aria-hidden="true" /></button>
         <span style={{ flex: 1 }} />
         <span className="muted small">{scene ? `${countWords(scene.content)} palavras` : ''}</span>
-        <button className="fmt-btn" aria-label="Opções do editor" title="Opções" onClick={editorOptions}>⋯</button>
+        <button className="fmt-btn mobile-only" aria-label="Opções do editor" title="Opções" onClick={editorOptions}><MoreHorizontal size={19} strokeWidth={2} aria-hidden="true" /></button>
       </div>
       <div className="editor-scroll">
         {scene ? (
@@ -651,10 +948,16 @@ function Workspace(props: WorkspaceProps) {
       <div className="content-page">
         <div className="panel-head">
           <h2 style={{ fontSize: 24 }}>Fichas</h2>
-          <button className="btn primary" onClick={() => cardForm(undefined, props.cardFilter ?? undefined)}>+ Nova ficha</button>
+          <button className="btn primary" onClick={() => cardForm(undefined, props.cardFilter ?? undefined)}><Plus size={16} strokeWidth={2} aria-hidden="true" /> Nova ficha</button>
         </div>
         <div className="search-row">
+          <Search className="search-icon" size={16} strokeWidth={2} aria-hidden="true" />
           <input type="search" placeholder="Buscar fichas" aria-label="Buscar fichas" value={cardQuery} onChange={(e) => setCardQuery(e.target.value)} />
+          {cardQuery && (
+            <button className="search-clear" aria-label="Limpar busca" title="Limpar" onClick={() => setCardQuery('')}>
+              <X size={16} strokeWidth={2} aria-hidden="true" />
+            </button>
+          )}
         </div>
         {!q && (
           <div className="index-grid" style={{ marginBottom: 18 }}>
@@ -662,7 +965,7 @@ function Workspace(props: WorkspaceProps) {
               <button key={k} className="index-card"
                 onClick={() => props.setCardFilter(props.cardFilter === k ? null : k)}
                 aria-pressed={props.cardFilter === k}>
-                <span className="index-icon" aria-hidden="true">{CARD_LABELS[k].icon}</span>
+                <span className="index-icon" aria-hidden="true">{(() => { const Icon = CARD_LABELS[k].icon; return <Icon size={19} strokeWidth={2} />; })()}</span>
                 <span>
                   <span className="card-title">{CARD_LABELS[k].plural}</span>
                   <span className="card-desc" style={{ display: 'block' }}>{CARD_LABELS[k].desc}</span>
@@ -677,7 +980,7 @@ function Workspace(props: WorkspaceProps) {
         ) : (
           visible.map((card) => (
             <div key={card.id} className="list-row">
-              <span className="index-icon" aria-hidden="true">{CARD_LABELS[card.type].icon}</span>
+              <span className="index-icon" aria-hidden="true">{(() => { const Icon = CARD_LABELS[card.type].icon; return <Icon size={19} strokeWidth={2} />; })()}</span>
               <button className="row-main" style={{ background: 'none', border: 'none', color: 'inherit', textAlign: 'left', padding: 0, font: 'inherit' }}
                 onClick={() => cardForm(card)}>
                 <span className="row-title" style={{ display: 'block' }}>{card.title}</span>
@@ -690,30 +993,46 @@ function Workspace(props: WorkspaceProps) {
                 onClick={() =>
                   setOverlay(
                     <Sheet title={card.title} onClose={closeOverlay} items={[
-                      { label: 'Editar ficha', icon: '✎', onClick: () => cardForm(card) },
-                      { label: 'Mover para a lixeira', icon: '🗑', danger: true, onClick: () => { deleteCard(card); showToast('Ficha movida para a lixeira.'); } },
+                      { label: 'Editar ficha', icon: Pencil, onClick: () => cardForm(card) },
+                      { label: 'Mover para a lixeira', icon: Trash2, danger: true, onClick: () => { deleteCard(card); showToast('Ficha movida para a lixeira.'); } },
                     ]} />,
                   )
-                }>⋯</button>
+                }><MoreHorizontal size={19} strokeWidth={2} aria-hidden="true" /></button>
             </div>
-          ))
-        )}
+          )))
+        }
       </div>
     );
   };
 
   return (
-    <div className={`workspace${props.focusMode ? ' focus-mode' : ''}`} data-tab={props.tab}>
+    <div className={`workspace${props.focusMode ? ' focus-mode' : ''}${panelOpen ? '' : ' panel-closed'}`} data-tab={props.tab}>
       <header className="topbar">
-        <button className="icon-btn" aria-label="Voltar à biblioteca" title="Biblioteca" onClick={props.back}>←</button>
+        <button className="icon-btn" aria-label="Voltar à biblioteca" title="Biblioteca" onClick={props.back}><ArrowLeft size={19} strokeWidth={2} aria-hidden="true" /></button>
         {p.coverDataUrl
           ? <img className="mini-cover" src={p.coverDataUrl} alt="" />
           : <div className="mini-cover-gen" aria-hidden="true"><span /></div>}
         <div className="topbar-title">
           <div className="name" title={p.title}>{p.title}</div>
-          <div className="status">{props.savedAt ? `Salvo às ${props.savedAt}` : 'Salvamento automático ativo'}</div>
+          <div className="status">
+            {props.savedAt ? `Salvo às ${props.savedAt}` : 'Salvamento automático ativo'}
+            <span className="status-extra"> · Backup automático ativo</span>
+          </div>
         </div>
-        <button className="icon-btn" aria-label="Alternar tema" title="Tema" onClick={props.toggleTheme}>◐</button>
+        <button className="icon-btn pc-only" aria-label="Mostrar ou ocultar painel" title="Painel"
+          onClick={() => setPanelOpen((v) => !v)}>
+          <PanelLeft size={18} strokeWidth={2} aria-hidden="true" />
+        </button>
+        <button className="icon-btn pc-only" aria-label="Buscar e substituir" title="Buscar"
+          onClick={() => { props.setTab('ferramentas'); props.setToolView('buscar'); }}>
+          <Search size={18} strokeWidth={2} aria-hidden="true" />
+        </button>
+        <button className="btn primary pc-only" onClick={() => { props.setTab('ferramentas'); props.setToolView('exportar'); }}>
+          <Download size={16} strokeWidth={2} aria-hidden="true" /> Exportar
+        </button>
+        <button className="icon-btn bordered" aria-label="Opções do editor" title="Opções" onClick={editorOptions}>
+          <MoreHorizontal size={19} strokeWidth={2} aria-hidden="true" />
+        </button>
       </header>
       <div className="workspace-body" data-tab={props.tab}>
         <aside className="side-panel">
@@ -726,19 +1045,23 @@ function Workspace(props: WorkspaceProps) {
             : props.tab === 'ferramentas' ? <ToolsPanel {...props} renderCards={renderCards} scene={scene} />
             : renderEditor()}
         </main>
+        <aside className="tools-panel">
+          <ToolsPanel {...props} renderCards={renderCards} scene={scene} />
+        </aside>
       </div>
       {props.focusMode && (
         <button className="btn focus-exit" onClick={() => props.setFocusMode(false)}>Sair do foco</button>
       )}
       <nav className="bottom-nav" aria-label="Navegação do livro">
         {([
-          ['estrutura', '☰', 'Estrutura'],
-          ['editor', '✎', 'Editor'],
-          ['fichas', '◉', 'Fichas'],
-          ['ferramentas', '⚙', 'Ferramentas'],
-        ] as [Tab, string, string][]).map(([key, icon, label]) => (
-          <button key={key} className={props.tab === key ? 'active' : ''} onClick={() => props.setTab(key)}>
-            <span className="nav-icon" aria-hidden="true">{icon}</span>{label}
+          ['estrutura', Layers, 'Estrutura'],
+          ['editor', PenLine, 'Editor'],
+          ['fichas', User, 'Fichas'],
+          ['ferramentas', Wrench, 'Ferramentas'],
+        ] as [Tab, LucideIcon, string][]).map(([key, Icon, label]) => (
+          <button key={key} className={props.tab === key ? 'active' : ''} onClick={() => props.setTab(key)}
+            aria-current={props.tab === key ? 'page' : undefined}>
+            <Icon className="nav-icon" size={20} strokeWidth={2} aria-hidden="true" />{label}
           </button>
         ))}
       </nav>
@@ -756,7 +1079,7 @@ function CardsPanel(props: WorkspaceProps & { renderCards: () => ReactNode }) {
       <div className="panel-head"><h2 style={{ fontSize: 19 }}>Fichas</h2></div>
       {(Object.keys(CARD_LABELS) as CardType[]).map((k) => (
         <button key={k} className="tree-row" onClick={() => props.setCardFilter(props.cardFilter === k ? null : k)}>
-          <span aria-hidden="true">{CARD_LABELS[k].icon}</span>
+          <span className="tree-icon" aria-hidden="true">{(() => { const Icon = CARD_LABELS[k].icon; return <Icon size={18} strokeWidth={1.8} />; })()}</span>
           <span className="row-title">{CARD_LABELS[k].plural}</span>
           <span className="muted small">{p.cards.filter((c) => c.type === k).length}</span>
         </button>
@@ -767,13 +1090,14 @@ function CardsPanel(props: WorkspaceProps & { renderCards: () => ReactNode }) {
 
 function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scene?: BookNode }) {
   const { project: p, update, setOverlay, closeOverlay, showToast } = props;
+  const [versionName, setVersionName] = useState('');
   const [eventQuery, setEventQuery] = useState('');
   const [search, setSearch] = useState('');
   const [replacement, setReplacement] = useState('');
 
   const back = (title: string) => (
     <div className="back-row">
-      <button className="icon-btn" aria-label="Voltar a Ferramentas" onClick={() => props.setToolView('indice')}>←</button>
+      <button className="icon-btn" aria-label="Voltar a Ferramentas" onClick={() => props.setToolView('indice')}><ArrowLeft size={19} strokeWidth={2} aria-hidden="true" /></button>
       <h2 style={{ fontSize: 22 }}>{title}</h2>
     </div>
   );
@@ -784,8 +1108,8 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
     return (
       <div className="content-page">
         {back('Livro')}
-        <div style={{ maxWidth: 220, marginBottom: 8 }}><Cover project={p} /></div>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+        <div className="book-cover-wrap"><Cover project={p} /></div>
+        <div className="book-cover-actions">
           <button className="btn" onClick={() =>
             props.pickFile('image/*', async (f) => {
               try {
@@ -794,7 +1118,7 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
                 showToast('Capa atualizada.');
               } catch { showToast('Imagem inválida.'); }
             })
-          }>{p.coverDataUrl ? 'Trocar capa' : 'Enviar capa'}</button>
+          }><ImagePlus size={15} strokeWidth={2} aria-hidden="true" /> {p.coverDataUrl ? 'Trocar capa' : 'Enviar capa'}</button>
           {p.coverDataUrl && (
             <button className="btn danger" onClick={() => update((proj) => ({ ...proj, coverDataUrl: null }))}>Remover capa</button>
           )}
@@ -852,9 +1176,10 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
       <div className="content-page">
         {back('Tempo')}
         <div className="search-row">
+          <Search className="search-icon" size={18} strokeWidth={1.9} aria-hidden="true" />
           <input type="search" placeholder="Buscar por data, pessoa ou lugar" aria-label="Buscar eventos"
             value={eventQuery} onChange={(e) => setEventQuery(e.target.value)} />
-          <button className="btn primary" onClick={() => eventForm()}>+ Evento</button>
+          <button className="btn primary" onClick={() => eventForm()}><Plus size={18} strokeWidth={2} aria-hidden="true" /> Evento</button>
         </div>
         <p className="muted small">{p.events.length} evento(s) na linha do tempo</p>
         {events.length === 0 ? <div className="empty">{q ? 'Nenhum evento encontrado.' : 'Nenhum evento registrado.'}</div>
@@ -868,9 +1193,9 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
                 onClick={() =>
                   setOverlay(
                     <Sheet title={ev.title} onClose={closeOverlay} items={[
-                      { label: 'Editar evento', icon: '✎', onClick: () => eventForm(ev) },
+                      { label: 'Editar evento', icon: Pencil, onClick: () => eventForm(ev) },
                       {
-                        label: 'Mover para a lixeira', icon: '🗑', danger: true,
+                        label: 'Mover para a lixeira', icon: Trash2, danger: true,
                         onClick: () => {
                           update((proj) => ({
                             ...proj,
@@ -882,7 +1207,7 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
                       },
                     ]} />,
                   )
-                }>⋯</button>
+                }><MoreHorizontal size={20} strokeWidth={1.9} aria-hidden="true" /></button>
             </div>
           ))}
       </div>
@@ -919,26 +1244,72 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
   }
 
   if (props.toolView === 'versoes') {
+    const drive = props.drive;
     return (
       <div className="content-page">
         {back('Versões e backup')}
+        <div className="drive-card">
+          <span className="index-icon" aria-hidden="true"><History size={19} strokeWidth={2} /></span>
+          <div className="drive-main">
+            <div className="card-title">Google Drive</div>
+            <div className="card-desc">
+              {!drive.configured
+                ? 'Sincronização indisponível nesta instalação. O backup local continua ativo.'
+                : drive.connected
+                  ? `Conectado${drive.lastSyncAt ? ` · Última sincronização ${formatDateTime(drive.lastSyncAt)}` : ''}`
+                  : 'Backup e sincronização dos livros entre aparelhos, no Drive da própria conta.'}
+            </div>
+            {drive.configured && drive.connected && (
+              <label className="drive-auto">
+                <input type="checkbox" checked={drive.autoSync}
+                  onChange={(e) => drive.setAutoSync(e.target.checked)} />
+                Sincronizar automaticamente após salvar
+              </label>
+            )}
+          </div>
+          <div className="drive-actions">
+            {!drive.configured ? (
+              <button className="btn" disabled>Conectar Google Drive</button>
+            ) : drive.connected ? (
+              <>
+                <button className="btn primary" disabled={drive.syncing} onClick={drive.syncNow}>
+                  {drive.syncing ? 'Sincronizando…' : 'Sincronizar agora'}
+                </button>
+                <button className="btn" disabled={drive.syncing} onClick={drive.disconnect}>Desconectar</button>
+              </>
+            ) : (
+              <button className="btn primary" disabled={drive.syncing} onClick={drive.connect}>
+                {drive.syncing ? 'Conectando…' : 'Conectar Google Drive'}
+              </button>
+            )}
+          </div>
+        </div>
         <p className="muted small">Salvamento automático ativo neste aparelho. Versões registradas permitem voltar a um estado anterior do livro.</p>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', margin: '14px 0' }}>
+        <div className="version-save-row">
+          <input placeholder="Nome da versão (opcional)" aria-label="Nome da versão"
+            value={versionName} onChange={(e) => setVersionName(e.target.value)} />
           <button className="btn primary" onClick={() => {
             update((proj) => {
               const { versions: _v, ...data } = structuredClone(proj);
               return {
                 ...proj,
-                versions: [{ id: uid(), label: `Versão de ${formatDateTime(nowIso())}`, createdAt: nowIso(), data }, ...proj.versions],
+                versions: [{
+                  id: uid(),
+                  label: versionName.trim() || `Versão de ${formatDateTime(nowIso())}`,
+                  createdAt: nowIso(), data,
+                }, ...proj.versions],
               };
             });
+            setVersionName('');
             showToast('Versão registrada.');
-          }}>Registrar versão</button>
+          }}><Save size={16} strokeWidth={2} aria-hidden="true" /> Guardar</button>
+        </div>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', margin: '14px 0' }}>
           <button className="btn" onClick={() => downloadFile(`${slugify(p.title)}-backup.json`, serializeBackup(p), 'application/json')}>
-            Exportar backup JSON
+            <Download size={16} strokeWidth={2} aria-hidden="true" /> Baixar backup completo JSON
           </button>
           <button className="btn" onClick={() => props.pickFile('.json,application/json', props.importBackupFile)}>
-            Importar backup
+            <Upload size={16} strokeWidth={2} aria-hidden="true" /> Importar backup
           </button>
         </div>
         {p.versions.length === 0 ? <div className="empty">Nenhuma versão registrada.</div>
@@ -948,30 +1319,27 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
                 <div className="row-title">{v.label}</div>
                 <div className="row-desc">{formatDateTime(v.createdAt)}</div>
               </div>
-              <button className="mini-btn" aria-label={`Opções de ${v.label}`}
-                onClick={() =>
-                  setOverlay(
-                    <Sheet title={v.label} onClose={closeOverlay} items={[
-                      {
-                        label: 'Restaurar esta versão', icon: '↩',
-                        onClick: () =>
-                          setOverlay(
-                            <ConfirmModal title="Restaurar versão"
-                              message="O livro volta ao estado desta versão. O estado atual continua no salvamento automático até a restauração."
-                              confirmLabel="Restaurar" onClose={closeOverlay}
-                              onConfirm={() => {
-                                update((proj) => ({ ...structuredClone(v.data), versions: proj.versions, deletedAt: null }));
-                                showToast('Versão restaurada.');
-                              }} />,
-                          ),
-                      },
-                      {
-                        label: 'Excluir versão', icon: '🗑', danger: true,
-                        onClick: () => update((proj) => ({ ...proj, versions: proj.versions.filter((x) => x.id !== v.id) })),
-                      },
-                    ]} />,
-                  )
-                }>⋯</button>
+              <button className="btn chip-btn" onClick={() =>
+                setOverlay(
+                  <ConfirmModal title="Restaurar versão"
+                    message="O livro volta ao estado desta versão. O estado atual continua no salvamento automático até a restauração."
+                    confirmLabel="Restaurar" onClose={closeOverlay}
+                    onConfirm={() => {
+                      update((proj) => ({ ...structuredClone(v.data), versions: proj.versions, deletedAt: null }));
+                      showToast('Versão restaurada.');
+                    }} />,
+                )
+              }><RotateCcw size={14} strokeWidth={2} aria-hidden="true" /> Restaurar</button>
+              <button className="btn chip-btn danger" onClick={() =>
+                setOverlay(
+                  <ConfirmModal title="Excluir versão"
+                    message={`A versão "${v.label}" será excluída.`}
+                    confirmLabel="Excluir" danger onClose={closeOverlay}
+                    onConfirm={() => update((proj) => ({
+                      ...proj, versions: proj.versions.filter((x) => x.id !== v.id),
+                    }))} />,
+                )
+              }><Trash2 size={14} strokeWidth={2} aria-hidden="true" /> Excluir</button>
             </div>
           ))}
       </div>
@@ -996,7 +1364,7 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
           {items.map((item) => (
             <button key={item.label} className="index-card" disabled={!item.action} onClick={item.action}
               style={!item.action ? { opacity: 0.55 } : undefined}>
-              <span className="index-icon" aria-hidden="true">⇩</span>
+              <span className="index-icon" aria-hidden="true"><Download size={19} strokeWidth={2} /></span>
               <span>
                 <span className="card-title">{item.label}</span>
                 <span className="card-desc" style={{ display: 'block' }}>{item.desc}</span>
@@ -1035,7 +1403,7 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
     return (
       <div className="content-page">
         <div className="back-row">
-          <button className="icon-btn" aria-label="Voltar a Ferramentas" onClick={() => props.setToolView('indice')}>←</button>
+          <button className="icon-btn" aria-label="Voltar a Ferramentas" onClick={() => props.setToolView('indice')}><ArrowLeft size={19} strokeWidth={2} aria-hidden="true" /></button>
           <h2 style={{ fontSize: 22, flex: 1 }}>Lixeira</h2>
           <button className="btn danger" disabled={p.trash.length === 0}
             onClick={() =>
@@ -1045,7 +1413,7 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
                   confirmLabel="Excluir tudo" danger onClose={closeOverlay}
                   onConfirm={() => update((proj) => ({ ...proj, trash: [] }))} />,
               )
-            }>🗑 Limpar lixeira</button>
+            }><Trash2 size={17} strokeWidth={2} aria-hidden="true" /> Limpar lixeira</button>
         </div>
         {p.trash.length === 0 ? <div className="empty">Lixeira vazia.</div>
           : groups.map((group) => {
@@ -1064,14 +1432,14 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
                       onClick={() =>
                         setOverlay(
                           <Sheet title={item.label} onClose={closeOverlay} items={[
-                            { label: 'Restaurar', icon: '↩', onClick: () => { restore(item); showToast('Item restaurado.'); } },
+                            { label: 'Restaurar', icon: RotateCcw, onClick: () => { restore(item); showToast('Item restaurado.'); } },
                             {
-                              label: 'Excluir definitivamente', icon: '🗑', danger: true,
+                              label: 'Excluir definitivamente', icon: Trash2, danger: true,
                               onClick: () => update((proj) => ({ ...proj, trash: proj.trash.filter((t) => t.id !== item.id) })),
                             },
                           ]} />,
                         )
-                      }>⋯</button>
+                      }><MoreHorizontal size={20} strokeWidth={1.9} aria-hidden="true" /></button>
                   </div>
                 ))}
               </div>
@@ -1081,30 +1449,51 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
     );
   }
 
-  const tools: { key: ToolView; icon: string; title: string; desc: string; count?: number }[] = [
-    { key: 'livro', icon: '▤', title: 'Livro', desc: 'Dados, capa e diagramação' },
-    { key: 'tempo', icon: '◷', title: 'Tempo', desc: 'Linha do tempo da história', count: p.events.length },
-    { key: 'fichas', icon: '◉', title: 'Fichas', desc: 'Personagens, locais e notas', count: p.cards.length },
-    { key: 'buscar', icon: '⌕', title: 'Buscar e substituir', desc: 'No texto de todas as cenas' },
-    { key: 'versoes', icon: '⧉', title: 'Versões e backup', desc: 'Versões registradas e backup JSON', count: p.versions.length },
-    { key: 'exportar', icon: '⇩', title: 'Exportar', desc: 'TXT, Markdown e backup' },
-    { key: 'lixeira', icon: '🗑', title: 'Lixeira', desc: 'Itens excluídos deste livro', count: p.trash.length },
+  const toolGroups: { label: string; tools: { key: ToolView; icon: LucideIcon; title: string; desc: string; count?: number }[] }[] = [
+    {
+      label: 'Livro e história',
+      tools: [
+        { key: 'livro', icon: BookOpen, title: 'Livro', desc: 'Dados, capa e diagramação' },
+        { key: 'tempo', icon: Clock, title: 'Tempo', desc: 'Linha do tempo da história', count: p.events.length },
+        { key: 'fichas', icon: User, title: 'Fichas', desc: 'Personagens, locais e notas', count: p.cards.length },
+      ],
+    },
+    {
+      label: 'Revisão e arquivo',
+      tools: [
+        { key: 'buscar', icon: Search, title: 'Buscar e substituir', desc: 'No texto de todas as cenas' },
+        { key: 'versoes', icon: History, title: 'Versões e backup', desc: 'Versões registradas e backup JSON', count: p.versions.length },
+        { key: 'exportar', icon: Download, title: 'Exportar', desc: 'TXT, Markdown e backup' },
+      ],
+    },
+    {
+      label: 'Organização',
+      tools: [
+        { key: 'lixeira', icon: Trash2, title: 'Lixeira', desc: 'Itens excluídos deste livro', count: p.trash.length },
+      ],
+    },
   ];
   return (
     <div className="content-page">
-      <h2 style={{ fontSize: 24, marginBottom: 16 }}>Ferramentas</h2>
-      <div className="index-grid">
-        {tools.map((tool) => (
-          <button key={tool.key} className="index-card" onClick={() => props.setToolView(tool.key)}>
-            <span className="index-icon" aria-hidden="true">{tool.icon}</span>
-            <span>
-              <span className="card-title">{tool.title}</span>
-              <span className="card-desc" style={{ display: 'block' }}>{tool.desc}</span>
-            </span>
-            {tool.count !== undefined && <span className="count-badge">{tool.count}</span>}
-          </button>
-        ))}
-      </div>
+      <h2 style={{ fontSize: 24, marginBottom: 8 }}>Ferramentas</h2>
+      {toolGroups.map((group) => (
+        <div key={group.label}>
+          <div className="group-label">{group.label}</div>
+          <div className="index-grid">
+            {group.tools.map((tool) => (
+              <button key={tool.key} className="index-card" onClick={() => props.setToolView(tool.key)}>
+                <span className="index-icon" aria-hidden="true">{(() => { const Icon = tool.icon; return <Icon size={19} strokeWidth={2} />; })()}</span>
+                <span className="index-text">
+                  <span className="card-title">{tool.title}</span>
+                  <span className="card-desc" style={{ display: 'block' }}>{tool.desc}</span>
+                </span>
+                {tool.count !== undefined && <span className="count-badge">{tool.count}</span>}
+                <ChevronRight className="index-chevron" size={18} strokeWidth={2} aria-hidden="true" />
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }

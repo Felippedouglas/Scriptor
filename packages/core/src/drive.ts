@@ -1,0 +1,250 @@
+import type { Project } from './types';
+import { parseBackup, serializeBackup } from './backup';
+
+/**
+ * Backup e sincronização com o Google Drive do próprio usuário.
+ *
+ * - Autenticação: Google Identity Services (fluxo de token no navegador).
+ * - Escopo mínimo `drive.file`: o Scriptor só enxerga os arquivos que ele
+ *   mesmo criou no Drive da pessoa.
+ * - Um arquivo JSON versionado por livro (mesmo formato do backup manual,
+ *   com capa), dentro da pasta "Scriptor", com nome estável por id.
+ * - O client ID vem de VITE_GOOGLE_CLIENT_ID (ver docs/GOOGLE-DRIVE.md).
+ *   Sem client ID configurado, nada aqui é chamado e o app funciona
+ *   normalmente offline.
+ */
+
+export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+export const DRIVE_FOLDER_NAME = 'Scriptor';
+const DRIVE_API = 'https://www.googleapis.com/drive/v3';
+const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
+
+declare global {
+  interface ImportMetaEnv {
+    readonly VITE_GOOGLE_CLIENT_ID?: string;
+  }
+  interface ImportMeta {
+    readonly env: ImportMetaEnv;
+  }
+  interface Window {
+    google?: {
+      accounts: {
+        oauth2: {
+          initTokenClient(config: {
+            client_id: string;
+            scope: string;
+            callback: (response: { access_token?: string; error?: string }) => void;
+          }): { requestAccessToken(options?: { prompt?: string }): void };
+          revoke(token: string, done?: () => void): void;
+        };
+      };
+    };
+  }
+}
+
+export function getGoogleClientId(): string | null {
+  const id = import.meta.env?.VITE_GOOGLE_CLIENT_ID?.trim();
+  return id ? id : null;
+}
+
+/** Nome estável do arquivo de backup de um livro no Drive. */
+export function driveFileName(projectId: string): string {
+  return `scriptor-${projectId}.json`;
+}
+
+export function projectIdFromDriveFileName(name: string): string | null {
+  const match = /^scriptor-(.+)\.json$/.exec(name);
+  return match ? match[1] : null;
+}
+
+export interface DriveBackupFile {
+  fileId: string;
+  projectId: string;
+  name: string;
+  modifiedTime: string;
+}
+
+/** Marco da última sincronização de um livro (datas local e remota). */
+export interface SyncBaseline {
+  localUpdatedAt: string;
+  remoteModifiedTime: string;
+}
+
+export type SyncDecision = 'upload' | 'download' | 'conflict' | 'none';
+
+/**
+ * Decide o que fazer com um livro comparando a versão local, a do Drive
+ * e o marco da última sincronização. Nunca sobrescreve em silêncio:
+ * se os dois lados mudaram desde o marco (ou não há marco e os dois
+ * existem com datas diferentes), o resultado é 'conflict'.
+ */
+export function decideSync(input: {
+  localUpdatedAt: string | null;
+  remoteModifiedTime: string | null;
+  baseline?: SyncBaseline;
+}): SyncDecision {
+  const { localUpdatedAt, remoteModifiedTime, baseline } = input;
+  if (!localUpdatedAt && !remoteModifiedTime) return 'none';
+  if (!remoteModifiedTime) return 'upload';
+  if (!localUpdatedAt) return 'download';
+  if (!baseline) {
+    return localUpdatedAt === remoteModifiedTime ? 'none' : 'conflict';
+  }
+  const localChanged = localUpdatedAt > baseline.localUpdatedAt;
+  const remoteChanged = remoteModifiedTime > baseline.remoteModifiedTime;
+  if (localChanged && remoteChanged) return 'conflict';
+  if (localChanged) return 'upload';
+  if (remoteChanged) return 'download';
+  return 'none';
+}
+
+/** Mescla listagens de backups do Drive mantendo a mais recente por livro. */
+export function mergeDriveBackups(lists: DriveBackupFile[][]): DriveBackupFile[] {
+  const byProject = new Map<string, DriveBackupFile>();
+  for (const list of lists) {
+    for (const file of list) {
+      const current = byProject.get(file.projectId);
+      if (!current || file.modifiedTime > current.modifiedTime) {
+        byProject.set(file.projectId, file);
+      }
+    }
+  }
+  return [...byProject.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+let gisPromise: Promise<void> | null = null;
+
+function loadGoogleIdentityServices(): Promise<void> {
+  if (window.google?.accounts?.oauth2) return Promise.resolve();
+  gisPromise ??= new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error('Não foi possível carregar o acesso ao Google.'));
+    document.head.appendChild(script);
+  });
+  return gisPromise;
+}
+
+export class GoogleDriveClient {
+  private token: string | null = null;
+  private folderId: string | null = null;
+
+  constructor(private clientId: string) {}
+
+  get connected(): boolean {
+    return this.token !== null;
+  }
+
+  /** Pede o token ao Google (abre a tela de consentimento se preciso). */
+  async connect(interactive = true): Promise<void> {
+    await loadGoogleIdentityServices();
+    const oauth2 = window.google?.accounts.oauth2;
+    if (!oauth2) throw new Error('Acesso ao Google indisponível neste navegador.');
+    this.token = await new Promise<string>((resolve, reject) => {
+      const client = oauth2.initTokenClient({
+        client_id: this.clientId,
+        scope: DRIVE_SCOPE,
+        callback: (response) => {
+          if (response.access_token) resolve(response.access_token);
+          else reject(new Error('Acesso ao Google Drive não autorizado.'));
+        },
+      });
+      client.requestAccessToken(interactive ? {} : { prompt: '' });
+    });
+  }
+
+  disconnect(): void {
+    if (this.token) window.google?.accounts.oauth2.revoke(this.token);
+    this.token = null;
+    this.folderId = null;
+  }
+
+  private async request(path: string, init: RequestInit = {}): Promise<Response> {
+    if (!this.token) throw new Error('Google Drive não conectado.');
+    const response = await fetch(path, {
+      ...init,
+      headers: { Authorization: `Bearer ${this.token}`, ...(init.headers ?? {}) },
+    });
+    if (response.status === 401) {
+      this.token = null;
+      throw new Error('A sessão do Google Drive expirou. Conecte novamente.');
+    }
+    if (!response.ok) {
+      throw new Error(`Google Drive respondeu com erro ${response.status}.`);
+    }
+    return response;
+  }
+
+  /** Localiza a pasta "Scriptor" ou cria uma nova. */
+  async ensureFolder(): Promise<string> {
+    if (this.folderId) return this.folderId;
+    const query = encodeURIComponent(
+      `name = '${DRIVE_FOLDER_NAME}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
+    );
+    const found = await this.request(`${DRIVE_API}/files?q=${query}&fields=files(id,name)`);
+    const data = (await found.json()) as { files?: { id: string }[] };
+    if (data.files?.[0]) {
+      this.folderId = data.files[0].id;
+      return this.folderId;
+    }
+    const created = await this.request(`${DRIVE_API}/files`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: DRIVE_FOLDER_NAME,
+        mimeType: 'application/vnd.google-apps.folder',
+      }),
+    });
+    const folder = (await created.json()) as { id: string };
+    this.folderId = folder.id;
+    return this.folderId;
+  }
+
+  async listBackups(): Promise<DriveBackupFile[]> {
+    const folderId = await this.ensureFolder();
+    const query = encodeURIComponent(`'${folderId}' in parents and trashed = false`);
+    const response = await this.request(
+      `${DRIVE_API}/files?q=${query}&fields=files(id,name,modifiedTime)&pageSize=1000`,
+    );
+    const data = (await response.json()) as {
+      files?: { id: string; name: string; modifiedTime: string }[];
+    };
+    const files = (data.files ?? []).flatMap((file) => {
+      const projectId = projectIdFromDriveFileName(file.name);
+      return projectId
+        ? [{ fileId: file.id, projectId, name: file.name, modifiedTime: file.modifiedTime }]
+        : [];
+    });
+    return mergeDriveBackups([files]);
+  }
+
+  /** Envia o backup do livro (cria ou atualiza o arquivo no Drive). */
+  async uploadBackup(project: Project, existingFileId?: string): Promise<DriveBackupFile> {
+    const folderId = await this.ensureFolder();
+    const name = driveFileName(project.id);
+    const metadata = existingFileId ? { name } : { name, parents: [folderId] };
+    const boundary = `scriptor-${Math.random().toString(36).slice(2)}`;
+    const body =
+      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n` +
+      `${JSON.stringify(metadata)}\r\n` +
+      `--${boundary}\r\nContent-Type: application/json\r\n\r\n` +
+      `${serializeBackup(project)}\r\n--${boundary}--`;
+    const url = existingFileId
+      ? `${DRIVE_UPLOAD_API}/files/${existingFileId}?uploadType=multipart&fields=id,name,modifiedTime`
+      : `${DRIVE_UPLOAD_API}/files?uploadType=multipart&fields=id,name,modifiedTime`;
+    const response = await this.request(url, {
+      method: existingFileId ? 'PATCH' : 'POST',
+      headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+      body,
+    });
+    const file = (await response.json()) as { id: string; name: string; modifiedTime: string };
+    return { fileId: file.id, projectId: project.id, name: file.name, modifiedTime: file.modifiedTime };
+  }
+
+  async downloadBackup(file: DriveBackupFile): Promise<Project> {
+    const response = await this.request(`${DRIVE_API}/files/${file.fileId}?alt=media`);
+    return parseBackup(await response.text());
+  }
+}

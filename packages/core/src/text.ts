@@ -1,4 +1,5 @@
 import type { BookNode, Project } from './types';
+import { createProject, uid } from './types';
 
 const ENTITIES: Record<string, string> = {
   '&nbsp;': ' ', '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'",
@@ -188,4 +189,74 @@ export function formatDateTime(iso: string): string {
   const date = d.toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' }).replace('.', '');
   const time = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   return `${date} · ${time}`;
+}
+
+/**
+ * Importa um manuscrito TXT/Markdown: títulos Markdown (#, ##) viram
+ * capítulos/cenas; sem títulos, o texto entra em um capítulo com uma cena.
+ */
+export function projectFromManuscript(name: string, text: string): Project {
+  const project = createProject(name.trim() || 'Sem título');
+  const nodes: BookNode[] = [];
+  let chapter: BookNode | null = null;
+  let scene: BookNode | null = null;
+  let paragraphs: string[] = [];
+
+  const flush = () => {
+    if (scene) {
+      scene.content = paragraphs.length
+        ? paragraphs.map((para) => `<p>${escapeHtml(para)}</p>`).join('')
+        : '<p></p>';
+    }
+    paragraphs = [];
+  };
+  const ensureScene = () => {
+    if (!chapter) {
+      chapter = {
+        id: uid(), parentId: null, type: 'chapter', title: 'Capítulo 1',
+        content: '', status: 'rascunho', order: nodes.filter((n) => !n.parentId).length,
+      };
+      nodes.push(chapter);
+    }
+    if (!scene) {
+      scene = {
+        id: uid(), parentId: chapter.id, type: 'scene', title: 'Cena 1',
+        content: '<p></p>', status: 'rascunho',
+        order: nodes.filter((n) => n.parentId === chapter!.id).length,
+      };
+      nodes.push(scene);
+    }
+  };
+
+  for (const rawLine of text.replace(/\r\n?/g, '\n').split('\n')) {
+    const line = rawLine.trim();
+    const heading = /^(#{1,3})\s+(.+)$/.exec(line);
+    if (heading) {
+      flush();
+      const title = heading[2].trim();
+      if (heading[1].length <= 2) {
+        chapter = {
+          id: uid(), parentId: null, type: 'chapter', title,
+          content: '', status: 'rascunho', order: nodes.filter((n) => !n.parentId).length,
+        };
+        nodes.push(chapter);
+        scene = null;
+      } else {
+        ensureScene();
+        flush();
+        scene = {
+          id: uid(), parentId: chapter!.id, type: 'scene', title,
+          content: '<p></p>', status: 'rascunho',
+          order: nodes.filter((n) => n.parentId === chapter!.id).length,
+        };
+        nodes.push(scene);
+      }
+    } else if (line) {
+      ensureScene();
+      paragraphs.push(line.replace(/^>\s?/, ''));
+    }
+  }
+  flush();
+  if (nodes.length === 0) ensureScene();
+  return { ...project, nodes };
 }

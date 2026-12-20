@@ -43,11 +43,15 @@ e a importação de backup em JSON dentro do aplicativo.
 - Lixeiras de livros e de itens, com restauração
 - Tema claro e escuro, interface em português, uso offline
 
+- Importação de manuscritos em TXT e Markdown
+- Backup e sincronização no Google Drive do próprio usuário
+  (ativação depende do client ID da instalação — ver
+  [docs/GOOGLE-DRIVE.md](docs/GOOGLE-DRIVE.md))
+
 Em desenvolvimento (ainda não disponíveis nesta versão):
 
-- Backup e sincronização no Google Drive do próprio usuário
 - Exportação em PDF, EPUB e DOCX
-- Importação de manuscritos (DOCX, TXT e Markdown)
+- Importação de manuscritos em DOCX
 
 ## Privacidade
 
@@ -79,16 +83,16 @@ npm run build   # build de produção do site em apps/web/dist
 
 As releases são geradas automaticamente pelo GitHub Actions
 (`.github/workflows/release.yml`): a cada atualização na branch `main`
-que toque no aplicativo, a release `v0.1.0` é criada/atualizada com o
+que toque no aplicativo, a release `v0.2.0` é criada/atualizada com o
 ZIP da versão web, os instaladores de Windows, Linux e macOS (Tauri) e
 o APK de Android (Capacitor). A versão web também é publicada no
 GitHub Pages pelo workflow `.github/workflows/pages.yml`.
 
 Estado atual: núcleo web/PWA funcional, com dados salvos localmente no
 aparelho, e cascas desktop (Tauri) e Android (Capacitor) preparadas para
-gerar os instaladores nas releases. Google Drive, exportação
-PDF/EPUB/DOCX e importação de manuscritos são as próximas etapas, com
-pontos de extensão anotados no código.
+gerar os instaladores nas releases. O backup/sincronização via Google Drive está implementado no código
+(ativação pelo client ID, ver docs/GOOGLE-DRIVE.md); exportação
+PDF/EPUB/DOCX e importação DOCX são as próximas etapas.
 
 ## Licença
 
