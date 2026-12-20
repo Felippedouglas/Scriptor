@@ -8,8 +8,10 @@ name: Scriptor CI, Release e Pages
 permissions:
   contents: read
 concurrency:
-  group: release-v0.2.0
+  group: release-v0.3.0
   cancel-in-progress: false
+env:
+  VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
 jobs:
   web:
     name: Versão web (ZIP)
@@ -140,7 +142,7 @@ jobs:
         if-no-files-found: error
     if: github.event_name != 'pull_request'
   publish:
-    name: Publicar release v0.2.0
+    name: Publicar release v0.3.0
     needs:
     - web
     - desktop
@@ -159,14 +161,19 @@ jobs:
       run: ls -la release-assets
     - uses: softprops/action-gh-release@v2
       with:
-        tag_name: v0.2.0
-        name: Scriptor v0.2.0
+        tag_name: v0.3.0
+        name: Scriptor v0.3.0
         fail_on_unmatched_files: true
         files: release-assets/*
         body: "**Scriptor — Estúdio de Escrita**: aplicativo para escrever\nlivros,\
           \ com biblioteca, estrutura de partes, capítulos e\ncenas, editor, fichas\
           \ de personagens e locais, linha do\ntempo, salvamento automático e backup\
-          \ em JSON. Os livros\nficam salvos no próprio aparelho.\n\n## Qual arquivo\
+          \ em JSON. Os livros\nficam salvos no próprio aparelho.\n\n## Novidades da 0.3.0
+
+- Correção das margens e áreas seguras: o cabeçalho não fica mais atrás da barra de status no Android (e respeita notch e barra de gestos em todos os aparelhos).
+- Importação de livros do Google Drive direto da biblioteca, além do backup e da sincronização em Ferramentas.
+
+## Qual arquivo\
           \ baixar\n\n- **Windows** — `Scriptor-windows-setup.exe`: execute o\n  instalador.\
           \ Se o Windows mostrar o aviso de editor\n  desconhecido (\"O Windows protegeu\
           \ o seu PC\"), clique em\n  **Mais informações** e depois em **Executar\
