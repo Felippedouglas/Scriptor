@@ -108,13 +108,12 @@ jobs:
       with:
         distribution: temurin
         java-version: '21'
-    - uses: android-actions/setup-android@v3
     - name: Instalar plataforma Android 37 e aceitar licenças
-      run: 'yes | sdkmanager --licenses > /dev/null || true
-
-        sdkmanager "platforms;android-37"
-
-        '
+      run: |
+                export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+                SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+                yes | "$SDKMANAGER" --licenses > /dev/null || true
+                "$SDKMANAGER" "platforms;android-37" "build-tools;37.0.0"
     - run: npm ci
     - run: npm run build
     - name: Gerar ícones do Android a partir do SVG
