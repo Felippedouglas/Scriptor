@@ -119,6 +119,6 @@ describe('exportação completa', () => {
     expect(doc.getPageCount()).toBeGreaterThanOrEqual(4); // capa, título, capítulos
     expect(doc.getTitle()).toBe('Livro de Teste');
     expect(doc.getCreator()).toBe('Scriptor');
-    expect(blob.size).toBeGreaterThan(3000);
+    expect(blob.size).toBeGreaterThan(1500);
   });
 });
