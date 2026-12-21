@@ -176,8 +176,7 @@ jobs:
         files: release-assets/*
         body: "**Scriptor — Estúdio de Escrita**: aplicativo para escrever\nlivros,\
           \ com biblioteca, estrutura de partes, capítulos e\ncenas, editor, fichas\
-          \ de personagens e locais, linha do\ntempo, salvamento automático e backup\
-          \ em JSON. Os livros\nficam salvos no próprio aparelho.\n\n## Novidades da 0.8.0\n
+          \ de personagens e locais, linha do\ntempo, salvamento automático, backup e sincronização no Google Drive de cada usuário e exportação em PDF, EPUB e DOCX.\n\n## Novidades da 0.8.0\n
 
 - Estatísticas de escrita com meta diária, ritmo e gráfico dos últimos 14 dias;\n
 - Sprint de escrita: sessão cronometrada com meta de palavras acompanhada no editor;\n
@@ -200,8 +199,7 @@ jobs:
           \ o Android pedir.\n- **Navegador** — `Scriptor-0.8.0-web.zip`: versão web (PWA)\
           \ para\n  hospedar em qualquer site estático. Também é possível usar\n \
           \ direto pelo GitHub Pages deste repositório e instalar pelo\n  navegador,\
-          \ com uso offline depois da primeira visita.\n\nEm desenvolvimento: backup/sincronização\
-          \ no Google Drive e\nexportação em PDF, EPUB e DOCX.\n"
+          \ com uso offline depois da primeira visita.\n"
   deploy:
     name: Publicar PWA
     runs-on: ubuntu-latest
