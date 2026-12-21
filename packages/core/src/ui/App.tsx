@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlignCenter, AlignLeft, AlignRight, ArchiveRestore, ArrowDown, ArrowLeft, ArrowUp,
-  Bold, Book, Bookmark, BookOpen, Check, ChevronDown, ChevronRight, Clock, CloudDownload, Copy, Download,
+  Bold, Book, Bookmark, BookOpen, Check, ChevronDown, ChevronRight, Clock, CloudDownload, CloudUpload, Copy, Download,
   ChevronUp, FileText, Focus, Highlighter, History, ImagePlus, Italic, Layers, Link2, MapPin, Minus, Moon,
-  Info, LoaderCircle, MoreHorizontal, NotebookPen, PanelLeft, PenLine, Pencil, Plus, Quote, RefreshCw,
+  Info, LoaderCircle, LogOut, MoreHorizontal, NotebookPen, PanelLeft, PenLine, Pencil, Plus, Quote, RefreshCw,
   BarChart3, Pause, Play, Repeat, RotateCcw, Save, Search, SeparatorHorizontal, Square,
   Sun, Timer, Trash2, Upload, User, Users, Volume2, Wrench, X,
   type LucideIcon,
@@ -32,8 +32,9 @@ import {
 import { exportDocx, exportEpub, exportHtml, exportPdf } from '../export';
 import { openExportedFile, releaseExportedFile, saveExportedFile } from '../files';
 import {
-  GoogleDriveClient, decideSync, getGoogleClientId, isNativeApp, readStoredDriveAccount,
-  type DriveAccount, type DriveBackupFile, type SyncBaseline,
+  GoogleDriveClient, decideSync, formatLastSync, getGoogleClientId, isNativeApp,
+  planDriveTransfer, readStoredDriveAccount,
+  type DriveAccount, type DriveBackupFile, type DriveTransferDirection, type SyncBaseline,
 } from '../drive';
 
 type View = { kind: 'library' } | { kind: 'projectTrash' } | { kind: 'settings' } | { kind: 'book'; id: string };
@@ -115,6 +116,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   const [driveConnected, setDriveConnected] = useState(false);
   const [driveAccount, setDriveAccount] = useState<DriveAccount | null>(() => readStoredDriveAccount());
   const [driveSyncingUi, setDriveSyncingUi] = useState(false);
+  const [driveActionUi, setDriveActionUi] = useState<DriveTransferDirection | null>(null);
   const [drivePrefs, setDrivePrefs] = useState<{
     autoSync: boolean; saveToDrive: boolean; lastSyncAt: string | null;
     baselines: Record<string, SyncBaseline>; deletedProjectIds: string[];
@@ -517,10 +519,23 @@ export function App({ storage }: { storage?: StorageAdapter }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [driveClientId, drivePrefs.connected]);
 
-  const syncDrive = async (options: { connect?: boolean; silent?: boolean } = {}) => {
+  /**
+   * Transferência com o Drive numa direção (0.8.1):
+   * - 'sync': envia e recebe (comportamento de sempre);
+   * - 'download': só baixa todos os livros do Drive, sem enviar nada;
+   * - 'upload': só envia todos os livros deste aparelho, sem baixar.
+   * Nas três, nada é sobrescrito em silêncio (conflito pergunta) e
+   * livro excluído neste aparelho não ressuscita no baixar/sincronizar.
+   * Ao concluir, aviso com o horário.
+   */
+  const transferDrive = async (
+    direction: DriveTransferDirection,
+    options: { silent?: boolean } = {},
+  ) => {
     if (!driveClientId || driveSyncing.current) return;
     driveSyncing.current = true;
     setDriveSyncingUi(true);
+    setDriveActionUi(direction);
     try {
       const client = await ensureDriveClient();
       const remoteFiles = await client.listBackups();
@@ -530,53 +545,97 @@ export function App({ storage }: { storage?: StorageAdapter }) {
       const conflicts: DriveConflict[] = [];
       let changed = 0;
 
-      for (const local of localProjects) {
-        const remote = remoteByProject.get(local.id);
-        const decision = decideSync({
+      const uploadOne = async (local: Project, remote?: DriveBackupFile) => {
+        const uploaded = await client.uploadBackup(local, remote?.fileId);
+        baselines[local.id] = {
           localUpdatedAt: local.updatedAt,
-          remoteModifiedTime: remote?.modifiedTime ?? null,
-          baseline: baselines[local.id],
-        });
-        if (decision === 'upload' && drivePrefsRef.current.saveToDrive) {
-          const uploaded = await client.uploadBackup(local, remote?.fileId);
-          baselines[local.id] = {
-            localUpdatedAt: local.updatedAt,
-            remoteModifiedTime: uploaded.modifiedTime,
-          };
-          changed++;
-        } else if (decision === 'download' && remote) {
-          const downloaded = await client.downloadBackup(remote);
-          setState((st) => ({
-            ...st,
-            projects: st.projects.map((x) => (x.id === downloaded.id ? downloaded : x)),
-          }));
-          baselines[local.id] = {
-            localUpdatedAt: downloaded.updatedAt,
-            remoteModifiedTime: remote.modifiedTime,
-          };
-          changed++;
-        } else if (decision === 'conflict' && remote) {
-          conflicts.push({ project: local, file: remote });
-        }
-      }
-      // Livros que só existem no Drive entram na biblioteca.
-      const localIds = new Set(localProjects.map((x) => x.id));
-      for (const remote of remoteFiles) {
-        if (localIds.has(remote.projectId)) continue;
-        // Excluído neste aparelho: não volta sozinho; só por importação manual.
-        if (drivePrefsRef.current.deletedProjectIds.includes(remote.projectId)) continue;
+          remoteModifiedTime: uploaded.modifiedTime,
+        };
+        changed++;
+      };
+      const downloadOne = async (remote: DriveBackupFile, replace: boolean) => {
         const downloaded = await client.downloadBackup(remote);
-        setState((st) => ({ ...st, projects: [downloaded, ...st.projects] }));
+        setState((st) => ({
+          ...st,
+          projects: replace
+            ? st.projects.map((x) => (x.id === downloaded.id ? downloaded : x))
+            : [downloaded, ...st.projects],
+        }));
         baselines[downloaded.id] = {
           localUpdatedAt: downloaded.updatedAt,
           remoteModifiedTime: remote.modifiedTime,
         };
         changed++;
+      };
+
+      if (direction !== 'download') {
+        for (const local of localProjects) {
+          const remote = remoteByProject.get(local.id);
+          if (direction === 'upload') {
+            // Enviar todos é explícito: ignora o interruptor "salvar
+            // backup ao sincronizar", que vale só para a sincronização.
+            const action = planDriveTransfer('upload', {
+              localUpdatedAt: local.updatedAt,
+              remoteModifiedTime: remote?.modifiedTime ?? null,
+              baseline: baselines[local.id],
+            });
+            if (action === 'upload') await uploadOne(local, remote);
+            else if (action === 'conflict' && remote) conflicts.push({ project: local, file: remote });
+            continue;
+          }
+          const decision = decideSync({
+            localUpdatedAt: local.updatedAt,
+            remoteModifiedTime: remote?.modifiedTime ?? null,
+            baseline: baselines[local.id],
+          });
+          if (decision === 'upload' && drivePrefsRef.current.saveToDrive) {
+            await uploadOne(local, remote);
+          } else if (decision === 'download' && remote) {
+            await downloadOne(remote, true);
+          } else if (decision === 'conflict' && remote) {
+            conflicts.push({ project: local, file: remote });
+          }
+        }
+      }
+      if (direction !== 'upload') {
+        // Livros que só existem no Drive entram na biblioteca; no
+        // baixar, os que já existem são atualizados se o Drive estiver
+        // mais novo (conflito pergunta, nunca sobrescreve em silêncio).
+        const localById = new Map(localProjects.map((x) => [x.id, x]));
+        for (const remote of remoteFiles) {
+          const local = localById.get(remote.projectId);
+          if (direction === 'download') {
+            const action = planDriveTransfer('download', {
+              localUpdatedAt: local?.updatedAt ?? null,
+              remoteModifiedTime: remote.modifiedTime,
+              baseline: baselines[remote.projectId],
+              // Excluído neste aparelho: não volta sozinho; só por
+              // importação manual.
+              tombstoned: drivePrefsRef.current.deletedProjectIds.includes(remote.projectId),
+            });
+            if (action === 'download') await downloadOne(remote, Boolean(local));
+            else if (action === 'conflict' && local) conflicts.push({ project: local, file: remote });
+            continue;
+          }
+          if (local) continue;
+          if (drivePrefsRef.current.deletedProjectIds.includes(remote.projectId)) continue;
+          await downloadOne(remote, false);
+        }
       }
       setDrivePrefs((d) => ({ ...d, baselines, lastSyncAt: nowIso() }));
       const time = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
       if (conflicts.length) showDriveConflicts(conflicts);
-      else showToast(`Backup salvo no Google Drive às ${time}.`);
+      else if (direction === 'download') {
+        showToast(changed
+          ? `${changed} livro(s) baixado(s) do Google Drive às ${time}.`
+          : `Nada novo no Google Drive às ${time}.`);
+      } else if (direction === 'upload') {
+        showToast(changed
+          ? `${changed} livro(s) enviado(s) para o Google Drive às ${time}.`
+          : `Nenhum livro para enviar às ${time}.`);
+      } else {
+        showToast(`Backup salvo no Google Drive às ${time}.`);
+      }
     } catch (e) {
       if (!options.silent) {
         showToast(e instanceof Error ? e.message : 'Falha na sincronização com o Google Drive.');
@@ -584,8 +643,12 @@ export function App({ storage }: { storage?: StorageAdapter }) {
     } finally {
       driveSyncing.current = false;
       setDriveSyncingUi(false);
+      setDriveActionUi(null);
     }
   };
+
+  const syncDrive = (options: { connect?: boolean; silent?: boolean } = {}) =>
+    transferDrive('sync', { silent: options.silent });
 
   const disconnectDrive = () => {
     driveClient.current?.disconnect();
@@ -855,14 +918,17 @@ export function App({ storage }: { storage?: StorageAdapter }) {
           !driveClientId
             ? 'Sincronização indisponível nesta instalação. O backup local continua ativo.'
             : driveConnected || drivePrefs.connected
-              ? [driveAccount?.email, driveConnected ? 'Conectado' : 'Conta lembrada neste aparelho',
-                  drivePrefs.lastSyncAt ? `Última sincronização ${formatDateTime(drivePrefs.lastSyncAt)}` : null,
+              ? [driveAccount?.email,
+                  drivePrefs.lastSyncAt ? formatLastSync(drivePrefs.lastSyncAt) : null,
                 ].filter(Boolean).join(' · ')
-              : 'Backup dos livros no Drive da própria conta. A conexão fica lembrada neste aparelho; a sincronização acontece ao conectar e, depois, só quando solicitada.',
+              : 'Backup dos livros no Drive da própria conta. A sincronização acontece ao conectar e, depois, só quando solicitada.',
+          /* Com conta conectada/lembrada não há botão Conectar (0.8.1):
+             Sincronizar/Baixar/Enviar renovam a sessão se precisar, e
+             sair fica no fim da seção. */
           !driveClientId
             ? <button className="btn" disabled>Conectar</button>
-            : driveConnected
-              ? <button className="btn" disabled={driveSyncingUi} onClick={disconnectDrive}>Desconectar</button>
+            : driveConnected || drivePrefs.connected
+              ? null
               : <button className="btn primary" disabled={driveSyncingUi}
                   onClick={() => void syncDrive({ connect: true })}>
                   {driveSyncingUi ? 'Conectando…' : 'Conectar'}</button>)}
@@ -870,11 +936,32 @@ export function App({ storage }: { storage?: StorageAdapter }) {
           'Envia e recebe os livros do Google Drive neste momento.',
           <button className="btn" disabled={!driveClientId || driveSyncingUi}
             onClick={() => void syncDrive({ connect: true })}>
-            {driveSyncingUi ? 'Sincronizando…' : 'Sincronizar'}</button>)}
+            {driveActionUi === 'sync' ? 'Sincronizando…' : 'Sincronizar'}</button>)}
+        {row(<CloudDownload size={19} strokeWidth={2} />, 'Baixar todos os livros',
+          'Só baixa: traz os livros do Google Drive sem enviar os deste aparelho.',
+          <button className="btn" aria-label="Baixar todos os livros do Google Drive"
+            disabled={!driveClientId || driveSyncingUi}
+            onClick={() => void transferDrive('download')}>
+            {driveActionUi === 'download' ? 'Baixando…' : 'Baixar'}</button>)}
+        {row(<CloudUpload size={19} strokeWidth={2} />, 'Enviar todos os livros',
+          'Só envia: manda os livros deste aparelho sem baixar os do Google Drive.',
+          <button className="btn" aria-label="Enviar todos os livros para o Google Drive"
+            disabled={!driveClientId || driveSyncingUi}
+            onClick={() => void transferDrive('upload')}>
+            {driveActionUi === 'upload' ? 'Enviando…' : 'Enviar'}</button>)}
         {row(<CloudDownload size={19} strokeWidth={2} />, 'Importar do Google Drive',
           'Escolher livros salvos no Drive para trazer à biblioteca.',
           <button className="btn" onClick={openDriveImport}>Importar</button>)}
-
+        {driveClientId && (driveConnected || drivePrefs.connected) && row(
+          <LogOut size={19} strokeWidth={2} />, 'Sair',
+          'Desconecta a conta do Google Drive neste aparelho. Os livros ficam neste aparelho e no Drive.',
+          <button className="btn danger" disabled={driveSyncingUi}
+            onClick={() => setOverlay(
+              <ConfirmModal title="Sair do Google Drive"
+                message="A conta será desconectada neste aparelho. Os livros continuam neste aparelho e no Google Drive; para sincronizar de novo, basta conectar outra vez."
+                confirmLabel="Sair" danger onClose={closeOverlay}
+                onConfirm={disconnectDrive} />,
+            )}>Sair</button>)}
         </section>
         <section className="settings-group" aria-label="Sincronização"><div className="group-label">Sincronização</div>
         {row(<RefreshCw size={19} strokeWidth={2} />, 'Sincronização automática',
@@ -1083,7 +1170,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
       toast={toast}
       drive={{
         configured: Boolean(driveClientId),
-        connected: driveConnected,
+        connected: driveConnected || drivePrefs.connected,
         syncing: driveSyncingUi,
         lastSyncAt: drivePrefs.lastSyncAt,
         autoSync: drivePrefs.autoSync,
@@ -2907,7 +2994,7 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
               {!drive.configured
                 ? 'Sincronização indisponível nesta instalação. O backup local continua ativo.'
                 : drive.connected
-                  ? `Conectado${drive.lastSyncAt ? ` · Última sincronização ${formatDateTime(drive.lastSyncAt)}` : ''}`
+                  ? `Conectado${drive.lastSyncAt ? ` · ${formatLastSync(drive.lastSyncAt)}` : ''}`
                   : 'Backup e sincronização dos livros entre aparelhos, no Drive da própria conta.'}
             </div>
             {drive.configured && drive.connected && (
@@ -2926,7 +3013,7 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
                 <button className="btn primary" disabled={drive.syncing} onClick={drive.syncNow}>
                   {drive.syncing ? 'Sincronizando…' : 'Sincronizar agora'}
                 </button>
-                <button className="btn" disabled={drive.syncing} onClick={drive.disconnect}>Desconectar</button>
+                <button className="btn danger" disabled={drive.syncing} onClick={drive.disconnect}>Sair</button>
               </>
             ) : (
               <button className="btn primary" disabled={drive.syncing} onClick={drive.connect}>

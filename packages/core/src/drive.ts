@@ -191,6 +191,69 @@ export function decideSync(input: {
   return 'none';
 }
 
+export type DriveTransferDirection = 'sync' | 'download' | 'upload';
+export type DriveTransferAction = 'upload' | 'download' | 'conflict' | 'skip';
+
+/**
+ * Plano de uma transferência em uma só direção (0.8.1): "Baixar todos"
+ * nunca envia e "Enviar todos" nunca baixa. Mesmo assim, nada é
+ * sobrescrito em silêncio: se o outro lado tem alterações ainda não
+ * sincronizadas (ou os dois lados mudaram), o resultado é 'conflict' e
+ * a interface pergunta, como na sincronização. Livro excluído neste
+ * aparelho (tombstone) não ressuscita no baixar — só por importação
+ * manual. No enviar, livro já igual nos dois lados é reenviado mesmo
+ * assim ("enviar todos" é explícito); no baixar, livro já igual é
+ * pulado.
+ */
+export function planDriveTransfer(
+  direction: 'download' | 'upload',
+  input: {
+    localUpdatedAt: string | null;
+    remoteModifiedTime: string | null;
+    baseline?: SyncBaseline;
+    /** Excluído neste aparelho e mantido no Drive. */
+    tombstoned?: boolean;
+  },
+): DriveTransferAction {
+  const { localUpdatedAt, remoteModifiedTime, baseline, tombstoned } = input;
+  if (direction === 'download') {
+    if (!remoteModifiedTime) return 'skip';
+    if (!localUpdatedAt) return tombstoned ? 'skip' : 'download';
+    const decision = decideSync({ localUpdatedAt, remoteModifiedTime, baseline });
+    if (decision === 'download') return 'download';
+    if (decision === 'none') return 'skip';
+    // 'upload' (aparelho mais novo) ou 'conflict': baixar por cima
+    // apagaria alterações locais — pergunta antes.
+    return 'conflict';
+  }
+  if (!localUpdatedAt) return 'skip';
+  if (!remoteModifiedTime) return 'upload';
+  const decision = decideSync({ localUpdatedAt, remoteModifiedTime, baseline });
+  if (decision === 'upload' || decision === 'none') return 'upload';
+  // 'download' (Drive mais novo) ou 'conflict': enviar por cima
+  // apagaria alterações do Drive — pergunta antes.
+  return 'conflict';
+}
+
+/**
+ * Última sincronização em forma curta (0.8.1): relativo quando recente
+ * ("Sincronizado há 5 min", "há 2 h"), data curta depois
+ * ("Sincronizado em 20/12 às 10:27").
+ */
+export function formatLastSync(iso: string, now: Date = new Date()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const minutes = Math.floor((now.getTime() - d.getTime()) / 60_000);
+  if (minutes < 1) return 'Sincronizado agora há pouco';
+  if (minutes < 60) return `Sincronizado há ${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `Sincronizado há ${hours} h`;
+  const day = String(d.getDate()).padStart(2, '0');
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const time = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  return `Sincronizado em ${day}/${month} às ${time}`;
+}
+
 /** Mescla listagens de backups do Drive mantendo a mais recente por livro. */
 export function mergeDriveBackups(lists: DriveBackupFile[][]): DriveBackupFile[] {
   const byProject = new Map<string, DriveBackupFile>();
