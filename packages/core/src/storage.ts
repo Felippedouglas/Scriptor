@@ -1,5 +1,6 @@
 import type { AppState, Project } from './types';
 import { emptyState } from './types';
+import { normalizeReviewMarks } from './review';
 
 /**
  * Camada de dados isolada. A implementação web usa localStorage;
@@ -45,6 +46,7 @@ export function normalizeProject(raw: unknown): Project | null {
     events: asArray(p.events),
     trash: asArray(p.trash),
     versions: asArray(p.versions),
+    reviewMarks: normalizeReviewMarks(p.reviewMarks),
   };
 }
 

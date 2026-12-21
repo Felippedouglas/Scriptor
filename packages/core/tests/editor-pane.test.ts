@@ -22,8 +22,8 @@ describe('editor não desmonta ao trocar de aba', () => {
   });
 
   it('reaplica o conteúdo salvo ao voltar para a aba Editor, sem apagar o exibido', () => {
-    expect(app).toContain('[scene?.id, props.tab]');
-    expect(app).toContain('if (el.innerHTML !== html) el.innerHTML = html;');
+    expect(app).toContain('[scene?.id, props.tab, p.reviewMarks]');
+    expect(app).toContain('if (stripReviewMarks(el.innerHTML) !== html) el.innerHTML = html;');
   });
 
   it('CSS mantém o painel do editor em coluna e respeita o atributo hidden', () => {

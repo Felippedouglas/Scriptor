@@ -2,13 +2,13 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlignCenter, AlignLeft, AlignRight, ArchiveRestore, ArrowDown, ArrowLeft, ArrowUp,
   Bold, Book, Bookmark, BookOpen, Check, ChevronDown, ChevronRight, Clock, CloudDownload, Copy, Download,
-  FileText, Focus, History, ImagePlus, Italic, Layers, Link2, MapPin, Minus, Moon,
+  ChevronUp, FileText, Focus, Highlighter, History, ImagePlus, Italic, Layers, Link2, MapPin, Minus, Moon,
   Info, LoaderCircle, MoreHorizontal, NotebookPen, PanelLeft, PenLine, Pencil, Plus, Quote, RefreshCw,
   RotateCcw, Save, Search, SeparatorHorizontal, Sun, Trash2, Upload, User, Wrench, X,
   type LucideIcon,
 } from 'lucide-react';
 import type {
-  AppState, BookNode, Card, CardType, IndentSize, NodeType, Project, SceneStatus, TimelineEvent, TrashItem,
+  AppState, BookNode, Card, CardType, IndentSize, NodeType, Project, ReviewMark, SceneStatus, TimelineEvent, TrashItem,
 } from '../types';
 import { BOOK_FONTS, createProject, nowIso, uid } from '../types';
 import { LocalStorageAdapter, type StorageAdapter } from '../storage';
@@ -24,6 +24,7 @@ import {
   refreshServiceWorker, type UpdateInfo, type UpdateProgress,
 } from '../updates';
 import { decideBack } from '../navigation';
+import { createReviewMark, findReviewRange, pendingReviewMarks, stripReviewMarks } from '../review';
 import { exportDocx, exportEpub, exportHtml, exportPdf } from '../export';
 import { openExportedFile, releaseExportedFile, saveExportedFile } from '../files';
 import {
@@ -34,7 +35,7 @@ import {
 type View = { kind: 'library' } | { kind: 'projectTrash' } | { kind: 'settings' } | { kind: 'book'; id: string };
 type Tab = 'estrutura' | 'editor' | 'fichas' | 'ferramentas';
 interface DriveConflict { project: Project; file: DriveBackupFile }
-type ToolView = 'indice' | 'livro' | 'tempo' | 'fichas' | 'buscar' | 'versoes' | 'exportar' | 'lixeira';
+type ToolView = 'indice' | 'livro' | 'tempo' | 'fichas' | 'revisao' | 'buscar' | 'versoes' | 'exportar' | 'lixeira';
 
 const CARD_LABELS: Record<CardType, { plural: string; singular: string; icon: LucideIcon; desc: string }> = {
   personagem: { plural: 'Personagens', singular: 'Personagem', icon: User, desc: 'Perfis, objetivos e conflitos' },
@@ -822,7 +823,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
           <h1 style={{ fontSize: 26 }}>Configurações</h1>
         </div>
 
-        <div className="group-label">Conta e Google Drive</div>
+        <section className="settings-group" aria-label="Conta e Google Drive"><div className="group-label">Conta e Google Drive</div>
         {row(<AccountAvatar picture={driveAccount?.picture} />,
           driveAccount?.name ?? 'Google Drive',
           !driveClientId
@@ -848,7 +849,8 @@ export function App({ storage }: { storage?: StorageAdapter }) {
           'Escolher livros salvos no Drive para trazer à biblioteca.',
           <button className="btn" onClick={openDriveImport}>Importar</button>)}
 
-        <div className="group-label">Sincronização</div>
+        </section>
+        <section className="settings-group" aria-label="Sincronização"><div className="group-label">Sincronização</div>
         {row(<RefreshCw size={19} strokeWidth={2} />, 'Sincronização automática',
           'Desligada: sincroniza ao conectar e só depois de forma manual. Ligada: também após salvar.',
           toggle(drivePrefs.autoSync, (v) => setDrivePrefs((d) => ({ ...d, autoSync: v })), 'Sincronização automática'))}
@@ -856,7 +858,8 @@ export function App({ storage }: { storage?: StorageAdapter }) {
           'Envia os livros deste aparelho para o Google Drive durante a sincronização.',
           toggle(drivePrefs.saveToDrive, (v) => setDrivePrefs((d) => ({ ...d, saveToDrive: v })), 'Salvar backup no Drive ao sincronizar'))}
 
-        <div className="group-label">Biblioteca</div>
+        </section>
+        <section className="settings-group" aria-label="Biblioteca"><div className="group-label">Biblioteca</div>
         {row(<Upload size={19} strokeWidth={2} />, 'Importar manuscrito', 'Arquivo de texto ou Markdown.',
           <button className="btn" onClick={() => pickFile('.txt,.md,.markdown,text/plain,text/markdown', importManuscriptFile)}>Importar</button>)}
         {row(<History size={19} strokeWidth={2} />, 'Importar backup', 'Arquivo JSON de backup do Scriptor.',
@@ -865,7 +868,8 @@ export function App({ storage }: { storage?: StorageAdapter }) {
           `${state.projects.filter((x) => x.deletedAt).length} livro(s) excluído(s).`,
           <button className="btn" onClick={() => setView({ kind: 'projectTrash' })}>Abrir</button>)}
 
-        <div className="group-label">Sobre</div>
+        </section>
+        <section className="settings-group" aria-label="Sobre"><div className="group-label">Sobre</div>
         <div className="list-row settings-row">
           <img className="settings-logo" src={LOGO_DATA_URL} alt="Logo do Scriptor" />
           <div className="row-main">
@@ -881,11 +885,13 @@ export function App({ storage }: { storage?: StorageAdapter }) {
               : 'Verificar atualizações'}
           </button>)}
 
-        <div className="group-label">Aparência</div>
+        </section>
+        <section className="settings-group" aria-label="Aparência"><div className="group-label">Aparência</div>
         {row(state.theme === 'dark' ? <Sun size={19} strokeWidth={2} /> : <Moon size={19} strokeWidth={2} />,
           'Tema', `Tema atual: ${state.theme === 'dark' ? 'escuro' : 'claro'}.`,
           <button className="btn" onClick={() => setState((st) => ({ ...st, theme: st.theme === 'dark' ? 'light' : 'dark' }))}>
             {state.theme === 'dark' ? 'Tema claro' : 'Tema escuro'}</button>)}
+        </section>
       </div>
     );
   };
@@ -894,22 +900,24 @@ export function App({ storage }: { storage?: StorageAdapter }) {
     const books = state.projects.filter((p) => !p.deletedAt);
     return (
       <div className="page library-page" key="library">
-        <div className="library-top">
-          <div className="library-heading">
-            <div className="eyebrow">SCRIPTOR</div>
-            <h1 className="library-title">Biblioteca</h1>
-            <p className="library-desc">
-              Aplicativo para escrever livros, com estrutura, editor, fichas, linha do tempo,
-              backup automático e exportação.
-            </p>
-          </div>
+        {/* Topo igual no PC e no celular: SCRIPTOR à esquerda;
+            Novo livro e configurações/avatar à direita, na mesma linha. */}
+        <div className="library-topbar">
+          <div className="eyebrow">SCRIPTOR</div>
           <div className="library-actions">
             <button className="btn primary" onClick={newBookModal}><Plus size={17} strokeWidth={2} aria-hidden="true" /> Novo livro</button>
-            <button className="icon-btn bordered" aria-label="Configurações e conta" data-tooltip="Configurações"
+            <button className="icon-btn bordered tooltip-end" aria-label="Configurações e conta" data-tooltip="Configurações"
               onClick={() => setView({ kind: 'settings' })}>
               <AccountAvatar picture={driveAccount?.picture} small />
             </button>
           </div>
+        </div>
+        <div className="library-heading">
+          <h1 className="library-title">Biblioteca</h1>
+          <p className="library-desc">
+            Aplicativo para escrever livros, com estrutura, editor, fichas, linha do tempo,
+            backup automático e exportação.
+          </p>
         </div>
         {books.length === 0 ? (
           <div className="empty-box">
@@ -1259,6 +1267,12 @@ function Workspace(props: WorkspaceProps) {
   const scene = scenes.find((n) => n.id === props.sceneId) ?? scenes[0];
   const editorRef = useRef<HTMLDivElement>(null);
   const [cardQuery, setCardQuery] = useState('');
+  /* Marcações de revisão (0.7.0) */
+  const [selectionRange, setSelectionRange] = useState<{ start: number; end: number; quote: string } | null>(null);
+  const [activeMarkId, setActiveMarkId] = useState<string | null>(null);
+  const sceneIds = new Set(p.nodes.filter((n) => n.type === 'scene').map((n) => n.id));
+  const pendingMarks = pendingReviewMarks(p).filter((m) => sceneIds.has(m.sceneId));
+  const sceneMarks = scene ? pendingMarks.filter((m) => m.sceneId === scene.id) : [];
 
   useEffect(() => {
     // Recarrega ao trocar de cena e ao voltar para a aba Editor. Só aplica
@@ -1268,13 +1282,15 @@ function Workspace(props: WorkspaceProps) {
     const el = editorRef.current;
     if (!el || !scene) return;
     const html = scene.content || '<p></p>';
-    if (el.innerHTML !== html) el.innerHTML = html;
+    if (stripReviewMarks(el.innerHTML) !== html) el.innerHTML = html;
+    applyReviewHighlights();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scene?.id, props.tab]);
+  }, [scene?.id, props.tab, p.reviewMarks]);
 
   const saveEditor = () => {
     if (!scene || !editorRef.current) return;
-    const html = editorRef.current.innerHTML;
+    // O destaque <mark> é só visual: nunca entra no texto salvo/exportado.
+    const html = stripReviewMarks(editorRef.current.innerHTML);
     update((proj) => ({
       ...proj,
       nodes: proj.nodes.map((n) => (n.id === scene.id ? { ...n, content: html } : n)),
@@ -1285,6 +1301,224 @@ function Workspace(props: WorkspaceProps) {
     editorRef.current?.focus();
     document.execCommand(command, false, value);
     saveEditor();
+  };
+
+  /** Desenha os destaques das marcações pendentes da cena atual. */
+  const applyReviewHighlights = () => {
+    const root = editorRef.current;
+    if (!root || !scene) return;
+    root.querySelectorAll('mark.review-mark').forEach((mark) => {
+      const parent = mark.parentNode;
+      if (!parent) return;
+      while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
+      parent.removeChild(mark);
+      parent.normalize();
+    });
+    const plain = root.textContent ?? '';
+    const ranges = sceneMarks
+      .map((mark) => ({ mark, range: findReviewRange(plain, mark) }))
+      .filter((x): x is { mark: ReviewMark; range: [number, number] } => x.range !== null)
+      .sort((a, b) => b.range[0] - a.range[0]);
+    for (const { mark, range } of ranges) {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      const segments: { node: Text; from: number; to: number }[] = [];
+      let offset = 0;
+      let node = walker.nextNode() as Text | null;
+      while (node) {
+        const len = node.data.length;
+        const from = Math.max(range[0], offset);
+        const to = Math.min(range[1], offset + len);
+        if (from < to) segments.push({ node, from: from - offset, to: to - offset });
+        offset += len;
+        node = walker.nextNode() as Text | null;
+      }
+      for (const seg of segments.reverse()) {
+        const target = seg.from > 0 ? seg.node.splitText(seg.from) : seg.node;
+        if (seg.to - seg.from < target.data.length) target.splitText(seg.to - seg.from);
+        const el = document.createElement('mark');
+        el.className = `review-mark${mark.id === activeMarkId ? ' active' : ''}`;
+        el.dataset.markId = mark.id;
+        el.title = mark.note ? `Revisão: ${mark.note}` : 'Marcado para revisão';
+        target.parentNode?.insertBefore(el, target);
+        el.appendChild(target);
+      }
+    }
+  };
+
+  const readSelection = () => {
+    const root = editorRef.current;
+    const sel = window.getSelection();
+    if (!root || !sel || sel.isCollapsed || !sel.anchorNode || !sel.focusNode
+      || !root.contains(sel.anchorNode) || !root.contains(sel.focusNode)) {
+      setSelectionRange(null);
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    const pre = range.cloneRange();
+    pre.selectNodeContents(root);
+    pre.setEnd(range.startContainer, range.startOffset);
+    const start = pre.toString().length;
+    const quote = range.toString();
+    if (!quote.trim()) { setSelectionRange(null); return; }
+    setSelectionRange({ start, end: start + quote.length, quote });
+  };
+
+  const markSelectionModal = () => {
+    if (!scene || !selectionRange) return;
+    const { start, end } = selectionRange;
+    let note = '';
+    setOverlay(
+      <Modal title="Marcar para revisão" onClose={closeOverlay}>
+        <blockquote className="review-quote">{selectionRange.quote}</blockquote>
+        <label>Nota (opcional)</label>
+        <input autoFocus placeholder="O que rever neste trecho" onChange={(e) => (note = e.target.value)} />
+        <div className="modal-actions">
+          <button className="btn" onClick={closeOverlay}>Cancelar</button>
+          <button className="btn primary" onClick={() => {
+            const mark = createReviewMark(scene.id, editorRef.current?.textContent ?? '', start, end, note);
+            closeOverlay();
+            if (!mark) return;
+            update((proj) => ({ ...proj, reviewMarks: [...(proj.reviewMarks ?? []), mark] }));
+            setActiveMarkId(mark.id);
+            setSelectionRange(null);
+            window.getSelection()?.removeAllRanges();
+            showToast('Trecho marcado para revisão.');
+          }}>Marcar</button>
+        </div>
+      </Modal>,
+    );
+  };
+
+  const updateMark = (id: string, fn: (m: ReviewMark) => ReviewMark) =>
+    update((proj) => ({ ...proj, reviewMarks: (proj.reviewMarks ?? []).map((m) => (m.id === id ? fn(m) : m)) }));
+  const removeMark = (id: string) =>
+    update((proj) => ({ ...proj, reviewMarks: (proj.reviewMarks ?? []).filter((m) => m.id !== id) }));
+
+  const goToMark = (mark: ReviewMark) => {
+    setActiveMarkId(mark.id);
+    props.setSceneId(mark.sceneId);
+    props.setTab('editor');
+    window.setTimeout(() => {
+      const el = editorRef.current?.querySelector(`mark.review-mark[data-mark-id="${mark.id}"]`);
+      el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      el?.classList.add('flash');
+      window.setTimeout(() => el?.classList.remove('flash'), 1600);
+    }, 120);
+  };
+  const stepMark = (dir: -1 | 1) => {
+    if (pendingMarks.length === 0) return;
+    const idx = pendingMarks.findIndex((m) => m.id === activeMarkId);
+    const next = pendingMarks[(idx + dir + pendingMarks.length) % pendingMarks.length]
+      ?? pendingMarks[dir === 1 ? 0 : pendingMarks.length - 1];
+    if (next) goToMark(next);
+  };
+
+  const markSheet = (mark: ReviewMark) => {
+    const sceneTitle = p.nodes.find((n) => n.id === mark.sceneId)?.title ?? 'Cena';
+    setOverlay(
+      <Sheet title="Marcação de revisão" onClose={closeOverlay}>
+        <div className="review-sheet-meta">{sceneTitle}</div>
+        <blockquote className="review-quote">{mark.quote}</blockquote>
+        {mark.note && <p className="review-note">{mark.note}</p>}
+        <button className="sheet-item" onClick={() => { closeOverlay(); stepMark(-1); }}>
+          <ChevronUp className="sheet-item-icon" size={18} strokeWidth={2} aria-hidden="true" />Marcação anterior
+        </button>
+        <button className="sheet-item" onClick={() => { closeOverlay(); stepMark(1); }}>
+          <ChevronDown className="sheet-item-icon" size={18} strokeWidth={2} aria-hidden="true" />Próxima marcação
+        </button>
+        <button className="sheet-item" onClick={() => {
+          closeOverlay();
+          updateMark(mark.id, (m) => ({ ...m, resolvedAt: nowIso() }));
+          showToast('Marcação resolvida.');
+        }}>
+          <Check className="sheet-item-icon" size={18} strokeWidth={2} aria-hidden="true" />Resolver marcação
+        </button>
+        <button className="sheet-item danger" onClick={() => {
+          closeOverlay();
+          removeMark(mark.id);
+          showToast('Marcação removida.');
+        }}>
+          <Trash2 className="sheet-item-icon" size={18} strokeWidth={2} aria-hidden="true" />Remover marcação
+        </button>
+      </Sheet>,
+    );
+  };
+
+  const openReview = () => {
+    if (window.innerWidth >= 900) props.setToolView('revisao');
+    else { props.setTab('ferramentas'); props.setToolView('revisao'); }
+  };
+
+  const renderReview = () => {
+    const resolved = (p.reviewMarks ?? []).filter((m) => m.resolvedAt && sceneIds.has(m.sceneId));
+    return (
+      <div className="content-page review-page">
+        <div className="back-row">
+          <button className="icon-btn" aria-label="Voltar a Ferramentas" data-tooltip="Voltar" onClick={() => props.setToolView('indice')}>
+            <ArrowLeft size={19} strokeWidth={2} aria-hidden="true" />
+          </button>
+          <h2 style={{ fontSize: 22, flex: 1 }}>Revisão</h2>
+          <span className="count-badge">{pendingMarks.length}</span>
+        </div>
+        <p className="muted small review-intro">
+          Selecione um trecho no editor e toque em “Marcar para revisão”. As marcações ficam
+          destacadas no texto e salvas no livro, no backup e na sincronização.
+        </p>
+        {pendingMarks.length > 0 && (
+          <div className="review-nav">
+            <button className="btn" onClick={() => stepMark(-1)}>
+              <ChevronUp size={16} strokeWidth={2} aria-hidden="true" /> Anterior
+            </button>
+            <button className="btn" onClick={() => stepMark(1)}>
+              Próxima <ChevronDown size={16} strokeWidth={2} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+        {pendingMarks.length === 0 ? (
+          <div className="empty">Nenhuma marcação pendente.</div>
+        ) : pendingMarks.map((mark) => {
+          const markScene = p.nodes.find((n) => n.id === mark.sceneId);
+          const located = markScene ? findReviewRange(markScene.content.replace(/<[^>]+>/g, ''), mark) !== null : false;
+          return (
+            <div key={mark.id} className={`list-row review-row${mark.id === activeMarkId ? ' active' : ''}`}>
+              <span className="index-icon" aria-hidden="true"><Highlighter size={19} strokeWidth={2} /></span>
+              <button className="row-main review-main" onClick={() => goToMark(mark)}>
+                <span className="row-title review-quote-text">{mark.quote}</span>
+                <span className="row-desc">
+                  {markScene?.title ?? 'Cena'}{mark.note ? ` · ${mark.note}` : ''}
+                  {!located ? ' · trecho não localizado no texto atual' : ''}
+                </span>
+              </button>
+              <button className="mini-btn" aria-label="Resolver marcação" data-tooltip="Resolver"
+                onClick={() => { updateMark(mark.id, (m) => ({ ...m, resolvedAt: nowIso() })); showToast('Marcação resolvida.'); }}>
+                <Check size={18} strokeWidth={2} aria-hidden="true" />
+              </button>
+              <button className="mini-btn" aria-label="Remover marcação" data-tooltip="Remover"
+                onClick={() => { removeMark(mark.id); showToast('Marcação removida.'); }}>
+                <Trash2 size={18} strokeWidth={2} aria-hidden="true" />
+              </button>
+            </div>
+          );
+        })}
+        {resolved.length > 0 && (
+          <>
+            <div className="group-label">Resolvidas</div>
+            {resolved.map((mark) => (
+              <div key={mark.id} className="list-row review-row resolved">
+                <span className="index-icon" aria-hidden="true"><Check size={19} strokeWidth={2} /></span>
+                <button className="row-main review-main" onClick={() => goToMark(mark)}>
+                  <span className="row-title review-quote-text">{mark.quote}</span>
+                  <span className="row-desc">{p.nodes.find((n) => n.id === mark.sceneId)?.title ?? 'Cena'}</span>
+                </button>
+                <button className="btn chip-btn" onClick={() => updateMark(mark.id, (m) => ({ ...m, resolvedAt: undefined }))}>
+                  Reabrir
+                </button>
+              </div>
+            ))}
+          </>
+        )}
+      </div>
+    );
   };
 
   const [currentAlign, setCurrentAlign] = useState<'left' | 'center' | 'right'>('left');
@@ -1304,8 +1538,9 @@ function Workspace(props: WorkspaceProps) {
     setCurrentAlign(value === 'center' || value === 'right' ? value : 'left');
   };
   useEffect(() => {
-    document.addEventListener('selectionchange', detectAlign);
-    return () => document.removeEventListener('selectionchange', detectAlign);
+    const onSelection = () => { detectAlign(); readSelection(); };
+    document.addEventListener('selectionchange', onSelection);
+    return () => document.removeEventListener('selectionchange', onSelection);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scene?.id]);
 
@@ -1552,6 +1787,16 @@ function Workspace(props: WorkspaceProps) {
         <select value={p.settings.indent} onChange={(e) => update((proj) => ({ ...proj, settings: { ...proj.settings, indent: e.target.value as IndentSize } }))}>
           {(Object.keys(INDENT_LABELS) as IndentSize[]).map((k) => <option key={k} value={k}>{INDENT_LABELS[k]}</option>)}
         </select>
+        <div className="sheet-section">Revisão</div>
+        <button className="sheet-item" disabled={!selectionRange} onClick={() => { closeOverlay(); markSelectionModal(); }}>
+          <Highlighter className="sheet-item-icon" size={18} strokeWidth={2} aria-hidden="true" />
+          <span className="sheet-item-label">Marcar seleção para revisão</span>
+        </button>
+        <button className="sheet-item" onClick={() => { closeOverlay(); openReview(); }}>
+          <Highlighter className="sheet-item-icon" size={18} strokeWidth={2} aria-hidden="true" />
+          <span className="sheet-item-label">Marcações de revisão</span>
+          <span className="sheet-item-detail">{pendingMarks.length} pendente(s)</span>
+        </button>
         <div className="sheet-section">Cena</div>
         <label>Status da cena</label>
         <select value={scene.status === 'final' ? 'pronto' : scene.status} onChange={(e) => setSceneStatus(e.target.value as SceneStatus)}>
@@ -1620,6 +1865,10 @@ function Workspace(props: WorkspaceProps) {
           </select>
         )}
         <span style={{ flex: 1 }} />
+        <button className="fmt-btn review-btn" aria-label="Marcações de revisão" data-tooltip="Revisão" onClick={openReview}>
+          <Highlighter size={17} strokeWidth={2} aria-hidden="true" />
+          {pendingMarks.length > 0 && <span className="review-count">{pendingMarks.length}</span>}
+        </button>
         <span className="muted small">{scene ? `${countWords(scene.content)} palavras` : ''}</span>
         <button className="fmt-btn pc-only" aria-label="Modo foco" data-tooltip="Modo foco" onClick={() => props.setFocusMode(true)}><Focus size={17} strokeWidth={2} aria-hidden="true" /></button>
         <button className="fmt-btn mobile-only" aria-label="Opções do editor" data-tooltip="Opções" onClick={editorOptions}><MoreHorizontal size={19} strokeWidth={2} aria-hidden="true" /></button>
@@ -1677,6 +1926,12 @@ function Workspace(props: WorkspaceProps) {
               aria-label={`Texto da cena ${scene.title}`}
               style={{ fontFamily: p.settings.font, fontSize: p.settings.fontSize }}
               onInput={saveEditor}
+              onBlur={applyReviewHighlights}
+              onClick={(e) => {
+                const el = (e.target as HTMLElement).closest('mark.review-mark') as HTMLElement | null;
+                const mark = el?.dataset.markId ? pendingMarks.find((m) => m.id === el.dataset.markId) : undefined;
+                if (mark) { setActiveMarkId(mark.id); markSheet(mark); }
+              }}
               onKeyDown={(e) => {
                 if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') { e.preventDefault(); align('left'); }
                 if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'e') { e.preventDefault(); align('center'); }
@@ -1688,6 +1943,13 @@ function Workspace(props: WorkspaceProps) {
           <div className="content-page"><div className="empty">Nenhuma cena selecionada. Crie uma cena na Estrutura.</div></div>
         )}
       </div>
+      {selectionRange && props.tab !== 'fichas' && props.tab !== 'ferramentas' && (
+        <div className="selection-bar" role="toolbar" aria-label="Ações da seleção">
+          <button className="btn primary" onMouseDown={(e) => e.preventDefault()} onClick={markSelectionModal}>
+            <Highlighter size={16} strokeWidth={2} aria-hidden="true" /> Marcar para revisão
+          </button>
+        </div>
+      )}
     </>
   );
   /* ---------- Fichas ---------- */
@@ -1885,7 +2147,7 @@ function Workspace(props: WorkspaceProps) {
           <div className="tab-enter" key={props.tab}>
             {props.tab === 'estrutura' || props.tab === 'editor' ? renderStructure() : null}
             {props.tab === 'fichas' && <CardsPanel {...props} renderCards={renderCards} />}
-            {props.tab === 'ferramentas' && <ToolsPanel {...props} renderCards={renderCards} scene={scene} />}
+            {props.tab === 'ferramentas' && <ToolsPanel {...props} renderCards={renderCards} renderReview={renderReview} scene={scene} />}
           </div>
         </aside>
         <main className="main-panel">
@@ -1898,13 +2160,13 @@ function Workspace(props: WorkspaceProps) {
           {props.tab !== 'editor' && props.tab !== 'estrutura' && (
             <div className="tab-enter" key={`${props.tab}-${props.toolView}-${props.cardFilter ?? ''}`}>
               {props.tab === 'fichas' && renderCards()}
-              {props.tab === 'ferramentas' && <ToolsPanel {...props} renderCards={renderCards} scene={scene} />}
+              {props.tab === 'ferramentas' && <ToolsPanel {...props} renderCards={renderCards} renderReview={renderReview} scene={scene} />}
             </div>
           )}
         </main>
         <aside className="tools-panel">
           <div className="tab-enter" key={props.toolView}>
-            <ToolsPanel {...props} renderCards={renderCards} scene={scene} />
+            <ToolsPanel {...props} renderCards={renderCards} renderReview={renderReview} scene={scene} />
           </div>
         </aside>
       </div>
@@ -1947,7 +2209,7 @@ function CardsPanel(props: WorkspaceProps & { renderCards: () => ReactNode }) {
   );
 }
 
-function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scene?: BookNode }) {
+function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; renderReview: () => ReactNode; scene?: BookNode }) {
   const { project: p, update, setOverlay, closeOverlay, showToast } = props;
   const [versionName, setVersionName] = useState('');
   const [eventQuery, setEventQuery] = useState('');
@@ -1969,6 +2231,7 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
   );
 
   if (props.toolView === 'fichas') return <>{props.renderCards()}</>;
+  if (props.toolView === 'revisao') return <>{props.renderReview()}</>;
 
   if (props.toolView === 'livro') {
     return (
@@ -2405,6 +2668,7 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; scen
     {
       label: 'Revisão e arquivo',
       tools: [
+        { key: 'revisao', icon: Highlighter, title: 'Revisão', desc: 'Trechos marcados para rever', count: pendingReviewMarks(p).length },
         { key: 'buscar', icon: Search, title: 'Buscar e substituir', desc: 'No texto de todas as cenas' },
         { key: 'versoes', icon: History, title: 'Versões e backup', desc: 'Versões registradas e backup JSON', count: p.versions.length },
         { key: 'exportar', icon: Download, title: 'Exportar', desc: 'PDF, EPUB, DOCX, HTML e mais' },

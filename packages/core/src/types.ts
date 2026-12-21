@@ -62,6 +62,21 @@ export interface VersionSnapshot {
   data: Omit<Project, 'versions'>;
 }
 
+export interface ReviewMark {
+  id: string;
+  sceneId: string;
+  /** Trecho selecionado (texto puro). */
+  quote: string;
+  /** Contexto ao redor, para reencontrar o trecho após edições. */
+  prefix: string;
+  suffix: string;
+  /** Posição aproximada no texto puro da cena. */
+  start: number;
+  note?: string;
+  createdAt: string;
+  resolvedAt?: string;
+}
+
 export interface Project {
   id: string;
   title: string;
@@ -77,6 +92,8 @@ export interface Project {
   events: TimelineEvent[];
   trash: TrashItem[];
   versions: VersionSnapshot[];
+  /** Marcações de revisão (0.7.0); ausente em backups antigos. */
+  reviewMarks?: ReviewMark[];
 }
 
 export interface AppState {
@@ -116,6 +133,7 @@ export function createProject(title: string, author = ''): Project {
     events: [],
     trash: [],
     versions: [],
+    reviewMarks: [],
   };
 }
 

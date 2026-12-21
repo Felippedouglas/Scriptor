@@ -1,5 +1,6 @@
 import type { Project } from './types';
 import { nowIso, uid } from './types';
+import { normalizeReviewMarks } from './review';
 
 /**
  * Formato de backup do Scriptor (versionado). É o mesmo arquivo usado na
@@ -71,6 +72,7 @@ function validateProject(v: unknown): Project {
     events: Array.isArray(p.events) ? p.events : [],
     trash: Array.isArray(p.trash) ? p.trash : [],
     versions: Array.isArray(p.versions) ? p.versions : [],
+    reviewMarks: normalizeReviewMarks(p.reviewMarks),
   };
 }
 
@@ -117,6 +119,11 @@ export function prepareImportedProject(project: Project, existingIds: Set<string
       linkedSceneIds: c.linkedSceneIds.map((id) => idMap.get(id) ?? id),
     })),
     events: project.events.map((e) => ({ ...e, id: uid() })),
+    reviewMarks: (project.reviewMarks ?? []).map((m) => ({
+      ...m,
+      id: uid(),
+      sceneId: idMap.get(m.sceneId) ?? m.sceneId,
+    })),
     trash: [],
     versions: [],
     updatedAt: nowIso(),
