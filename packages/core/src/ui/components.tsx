@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { X, type LucideIcon } from 'lucide-react';
 import type { Project } from '../types';
 import { shouldCloseSheet } from '../navigation';
@@ -44,41 +44,73 @@ if (typeof document !== 'undefined') {
 }
 
 /**
- * Arrastar para baixo para fechar (alça/cabeçalho da folha).
- * O arrasto segue o dedo; limiar de distância/velocidade fecha,
- * senão a folha volta suave. Não interfere na rolagem interna:
- * só começa na zona de arrasto.
+ * Arrastar para baixo para fechar a folha/modal.
+ * Começa na alça/cabeçalho OU em qualquer ponto do conteúdo, desde
+ * que a rolagem interna esteja no topo: arrastar para baixo a partir
+ * do meio fecha seguindo o dedo; se o conteúdo não estiver no topo,
+ * o arrasto rola normalmente e nada é interceptado.
+ * Limiar de distância/velocidade fecha, senão volta suave. Um arrasto
+ * que se moveu não dispara o clique do item sob o dedo ao soltar.
  */
-function useDragClose(onClose: () => void) {
+function useDragClose(onClose: () => void, enabled = true) {
   const [offset, setOffset] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [closing, setClosing] = useState(false);
-  const start = useRef<{ y: number; time: number; pointerId: number } | null>(null);
+  const [container, setContainer] = useState<HTMLDivElement | null>(null);
+  const start = useRef<{ y: number; x: number; time: number; id: number; engaged: boolean } | null>(null);
+  const suppressClick = useRef(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
+  const finish = (delta: number, startedAt: number) => {
+    const velocity = delta / Math.max(1, performance.now() - startedAt);
+    setDragging(false);
+    if (shouldCloseSheet(delta, velocity)) {
+      setClosing(true);
+      setOffset(window.innerHeight);
+      window.setTimeout(() => onCloseRef.current(), 190);
+    } else {
+      setOffset(0);
+    }
+  };
+
+  /** true se algum ancestral rolável (até a folha) não está no topo. */
+  const scrolledDown = (target: EventTarget | null): boolean => {
+    let el = target as HTMLElement | null;
+    while (el && el !== container) {
+      if (el.scrollHeight > el.clientHeight + 1 && el.scrollTop > 0) return true;
+      el = el.parentElement;
+    }
+    return (container?.scrollTop ?? 0) > 0;
+  };
+  const interactive = (target: EventTarget | null) =>
+    Boolean((target as HTMLElement | null)?.closest?.('input, select, textarea, a, [contenteditable="true"]'));
+
+  // Mouse/caneta: pointer events no contêiner inteiro.
   const onPointerDown = (e: ReactPointerEvent) => {
-    if ((e.target as HTMLElement).closest('button, input, select, textarea, a')) return;
-    start.current = { y: e.clientY, time: performance.now(), pointerId: e.pointerId };
-    setDragging(true);
+    if (!enabled || e.pointerType === 'touch' || interactive(e.target)) return;
+    if (scrolledDown(e.target)) return;
+    start.current = { y: e.clientY, x: e.clientX, time: performance.now(), id: e.pointerId, engaged: false };
   };
   useEffect(() => {
-    if (!dragging) return;
+    if (!enabled) return;
     const move = (e: PointerEvent) => {
-      if (!start.current || e.pointerId !== start.current.pointerId) return;
-      setOffset(Math.max(0, e.clientY - start.current.y));
+      const st = start.current;
+      if (!st || e.pointerId !== st.id || e.pointerType === 'touch') return;
+      const dy = e.clientY - st.y;
+      if (!st.engaged) {
+        if (dy < 8 || dy < Math.abs(e.clientX - st.x)) return;
+        st.engaged = true;
+        suppressClick.current = true;
+        setDragging(true);
+      }
+      setOffset(Math.max(0, dy - 8));
     };
     const up = (e: PointerEvent) => {
-      if (!start.current || e.pointerId !== start.current.pointerId) return;
-      const delta = Math.max(0, e.clientY - start.current.y);
-      const velocity = delta / Math.max(1, performance.now() - start.current.time);
+      const st = start.current;
+      if (!st || e.pointerId !== st.id || e.pointerType === 'touch') return;
       start.current = null;
-      setDragging(false);
-      if (shouldCloseSheet(delta, velocity)) {
-        setClosing(true);
-        setOffset(window.innerHeight);
-        window.setTimeout(onClose, 190);
-      } else {
-        setOffset(0);
-      }
+      if (st.engaged) finish(Math.max(0, e.clientY - st.y - 8), st.time);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
@@ -88,10 +120,64 @@ function useDragClose(onClose: () => void) {
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
     };
-  }, [dragging, onClose]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, container]);
+
+  // Toque: listeners nativos não-passivos para poder segurar a rolagem
+  // só quando o arrasto para baixo começa com o conteúdo no topo.
+  useEffect(() => {
+    if (!enabled || !container) return;
+    const onTouchStart = (e: TouchEvent) => {
+      const t = e.touches[0];
+      if (!t || interactive(e.target) || scrolledDown(e.target)) { start.current = null; return; }
+      start.current = { y: t.clientY, x: t.clientX, time: performance.now(), id: t.identifier, engaged: false };
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      const st = start.current;
+      const t = [...e.touches].find((x) => x.identifier === st?.id);
+      if (!st || !t) return;
+      const dy = t.clientY - st.y;
+      if (!st.engaged) {
+        if (dy < 8 || dy < Math.abs(t.clientX - st.x)) return;
+        if (scrolledDown(e.target)) { start.current = null; return; }
+        st.engaged = true;
+        suppressClick.current = true;
+        setDragging(true);
+      }
+      e.preventDefault();
+      setOffset(Math.max(0, dy - 8));
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      const st = start.current;
+      const t = [...e.changedTouches].find((x) => x.identifier === st?.id);
+      if (!st || !t) return;
+      start.current = null;
+      if (st.engaged) finish(Math.max(0, t.clientY - st.y - 8), st.time);
+    };
+    container.addEventListener('touchstart', onTouchStart, { passive: true });
+    container.addEventListener('touchmove', onTouchMove, { passive: false });
+    container.addEventListener('touchend', onTouchEnd);
+    container.addEventListener('touchcancel', onTouchEnd);
+    return () => {
+      container.removeEventListener('touchstart', onTouchStart);
+      container.removeEventListener('touchmove', onTouchMove);
+      container.removeEventListener('touchend', onTouchEnd);
+      container.removeEventListener('touchcancel', onTouchEnd);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, container]);
+
+  const onClickCapture = (e: React.MouseEvent) => {
+    if (!suppressClick.current) return;
+    suppressClick.current = false;
+    e.preventDefault();
+    e.stopPropagation();
+  };
 
   return {
-    dragProps: { onPointerDown, className: 'sheet-drag-zone' },
+    containerRef: setContainer,
+    containerProps: { onPointerDown, onClickCapture },
+    dragProps: { className: 'sheet-drag-zone' },
     style: {
       transform: offset ? `translateY(${offset}px)` : undefined,
       transition: dragging ? 'none' : 'transform .19s ease',
@@ -151,6 +237,11 @@ export function Sheet({
     window.setTimeout(onClose, 170);
   };
   const anchor = useAnchoredStyle(true);
+  const { containerRef } = drag;
+  const setSheetRef = useCallback((el: HTMLDivElement | null) => {
+    (anchor.ref as React.MutableRefObject<HTMLDivElement | null>).current = el;
+    containerRef(el);
+  }, [anchor.ref, containerRef]);
   useScrollLock();
   useEffect(() => {
     anchor.ref.current?.querySelector<HTMLElement>('.sheet-item, input, select, textarea, button')?.focus();
@@ -168,7 +259,8 @@ export function Sheet({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        ref={anchor.ref}
+        ref={setSheetRef}
+        {...drag.containerProps}
         style={{ ...anchor.style, ...drag.style }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -219,7 +311,7 @@ export function Modal({
   /** Durante uma operação (excluir, baixar): não fecha por fora/Escape/arrasto. */
   locked?: boolean;
 }) {
-  const drag = useDragClose(onClose);
+  const drag = useDragClose(onClose, !locked);
   const [closing, setClosing] = useState(false);
   const requestClose = () => {
     if (closing || locked) return;
@@ -239,6 +331,8 @@ export function Modal({
     <div className={`modal-backdrop${closing ? ' closing' : ''}`} onClick={locked ? undefined : requestClose} role="presentation">
       <div
         className="modal"
+        ref={drag.containerRef}
+        {...drag.containerProps}
         role="dialog"
         aria-modal="true"
         aria-label={title}

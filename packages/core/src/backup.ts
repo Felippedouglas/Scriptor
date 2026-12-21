@@ -1,6 +1,7 @@
 import type { Project } from './types';
 import { nowIso, uid } from './types';
 import { normalizeReviewMarks } from './review';
+import { normalizeWritingDays } from './tools';
 
 /**
  * Formato de backup do Scriptor (versionado). É o mesmo arquivo usado na
@@ -56,6 +57,7 @@ function validateProject(v: unknown): Project {
       font: p.settings?.font ?? 'Georgia',
       fontSize: p.settings?.fontSize ?? 18,
       indent: p.settings?.indent ?? 'medio',
+      dailyGoal: typeof p.settings?.dailyGoal === 'number' && p.settings.dailyGoal > 0 ? Math.round(p.settings.dailyGoal) : undefined,
     },
     nodes: p.nodes.map((n, i) => ({
       id: n.id,
@@ -73,6 +75,7 @@ function validateProject(v: unknown): Project {
     trash: Array.isArray(p.trash) ? p.trash : [],
     versions: Array.isArray(p.versions) ? p.versions : [],
     reviewMarks: normalizeReviewMarks(p.reviewMarks),
+    writingDays: normalizeWritingDays(p.writingDays),
   };
 }
 

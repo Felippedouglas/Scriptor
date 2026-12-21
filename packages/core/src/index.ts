@@ -6,3 +6,5 @@ export * from './storage';
 export * from './drive';
 export * from './updates';
 export * from './files';
+export * from './tools';
+export * from './review';

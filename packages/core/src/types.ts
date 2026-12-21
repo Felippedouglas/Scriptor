@@ -8,6 +8,15 @@ export interface BookSettings {
   font: string;
   fontSize: number;
   indent: IndentSize;
+  /** Meta diária de palavras (0.8.0); ausente/0 = sem meta. */
+  dailyGoal?: number;
+}
+
+/** Palavras acrescentadas num dia (estatísticas de escrita, 0.8.0). */
+export interface WritingDay {
+  /** Data local AAAA-MM-DD. */
+  date: string;
+  words: number;
 }
 
 export interface BookNode {
@@ -94,6 +103,8 @@ export interface Project {
   versions: VersionSnapshot[];
   /** Marcações de revisão (0.7.0); ausente em backups antigos. */
   reviewMarks?: ReviewMark[];
+  /** Histórico de palavras por dia (0.8.0); ausente em backups antigos. */
+  writingDays?: WritingDay[];
 }
 
 export interface AppState {
@@ -134,6 +145,7 @@ export function createProject(title: string, author = ''): Project {
     trash: [],
     versions: [],
     reviewMarks: [],
+    writingDays: [],
   };
 }
 

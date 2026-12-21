@@ -1,6 +1,7 @@
 import type { AppState, Project } from './types';
 import { emptyState } from './types';
 import { normalizeReviewMarks } from './review';
+import { normalizeWritingDays } from './tools';
 
 /**
  * Camada de dados isolada. A implementação web usa localStorage;
@@ -40,6 +41,9 @@ export function normalizeProject(raw: unknown): Project | null {
       indent: ['nenhum', 'pequeno', 'medio', 'grande'].includes(settings.indent ?? '')
         ? (settings.indent as Project['settings']['indent'])
         : 'medio',
+      dailyGoal: typeof settings.dailyGoal === 'number' && settings.dailyGoal > 0
+        ? Math.round(settings.dailyGoal)
+        : undefined,
     },
     nodes: asArray(p.nodes),
     cards: asArray(p.cards),
@@ -47,6 +51,7 @@ export function normalizeProject(raw: unknown): Project | null {
     trash: asArray(p.trash),
     versions: asArray(p.versions),
     reviewMarks: normalizeReviewMarks(p.reviewMarks),
+    writingDays: normalizeWritingDays(p.writingDays),
   };
 }
 

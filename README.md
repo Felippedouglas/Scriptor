@@ -17,12 +17,12 @@ repositório. Baixe o arquivo da plataforma desejada:
 
 | Arquivo | Plataforma | Como instalar |
 | --- | --- | --- |
-| `Scriptor-0.7.1-windows-setup.exe` | Windows | Execute o instalador e siga as telas. Como o instalador ainda não tem assinatura digital, o Windows pode mostrar um aviso de editor desconhecido ("O Windows protegeu o seu PC"): clique em **Mais informações** e depois em **Executar assim mesmo**. |
-| `Scriptor-0.7.1-linux.AppImage` | Linux | Dê permissão de execução ao arquivo (botão direito → Propriedades → Permitir execução, ou `chmod +x Scriptor-0.7.1-linux.AppImage`) e abra o arquivo. Não precisa instalar. |
-| `Scriptor-0.7.1-linux.deb` | Linux (Debian/Ubuntu) | Abra o arquivo com o instalador de pacotes da distribuição ou rode `sudo apt install ./Scriptor-0.7.1-linux.deb`. |
-| `Scriptor-0.7.1-macos.dmg` | macOS | Abra o arquivo e arraste o Scriptor para a pasta Aplicativos. Na primeira abertura, se o macOS bloquear por ser de um desenvolvedor não identificado, clique com o botão direito no aplicativo e escolha **Abrir**. |
-| `Scriptor-0.7.1-android.apk` | Android | Abra o arquivo no celular e confirme a instalação. O Android pede permissão para instalar aplicativos de fora da loja: permita a instalação a partir do navegador ou do gerenciador de arquivos usado no download. |
-| `Scriptor-0.7.1-web.zip` | Navegador | Versão web (PWA) para publicar em qualquer hospedagem de site estático. Para uso direto, sem baixar nada, a versão web também fica publicada no GitHub Pages deste repositório e pode ser instalada pelo navegador (menu do navegador → **Instalar aplicativo** / **Adicionar à tela inicial**), funcionando offline depois da primeira visita. |
+| `Scriptor-0.8.0-windows-setup.exe` | Windows | Execute o instalador e siga as telas. Como o instalador ainda não tem assinatura digital, o Windows pode mostrar um aviso de editor desconhecido ("O Windows protegeu o seu PC"): clique em **Mais informações** e depois em **Executar assim mesmo**. |
+| `Scriptor-0.8.0-linux.AppImage` | Linux | Dê permissão de execução ao arquivo (botão direito → Propriedades → Permitir execução, ou `chmod +x Scriptor-0.8.0-linux.AppImage`) e abra o arquivo. Não precisa instalar. |
+| `Scriptor-0.8.0-linux.deb` | Linux (Debian/Ubuntu) | Abra o arquivo com o instalador de pacotes da distribuição ou rode `sudo apt install ./Scriptor-0.8.0-linux.deb`. |
+| `Scriptor-0.8.0-macos.dmg` | macOS | Abra o arquivo e arraste o Scriptor para a pasta Aplicativos. Na primeira abertura, se o macOS bloquear por ser de um desenvolvedor não identificado, clique com o botão direito no aplicativo e escolha **Abrir**. |
+| `Scriptor-0.8.0-android.apk` | Android | Abra o arquivo no celular e confirme a instalação. O Android pede permissão para instalar aplicativos de fora da loja: permita a instalação a partir do navegador ou do gerenciador de arquivos usado no download. |
+| `Scriptor-0.8.0-web.zip` | Navegador | Versão web (PWA) para publicar em qualquer hospedagem de site estático. Para uso direto, sem baixar nada, a versão web também fica publicada no GitHub Pages deste repositório e pode ser instalada pelo navegador (menu do navegador → **Instalar aplicativo** / **Adicionar à tela inicial**), funcionando offline depois da primeira visita. |
 
 Os livros e as configurações ficam salvos no aparelho em que o Scriptor
 é usado. Para levar um livro de um aparelho para outro, use a exportação
@@ -40,6 +40,16 @@ Drive do próprio usuário, quando ativado na instalação.
 - Buscar e substituir em todo o livro
 - Marcações de revisão: selecione um trecho, marque para rever depois
   e navegue entre as marcações (destaque só na tela, fora das exportações)
+- Estatísticas de escrita: palavras por dia, ritmo, sequência de dias e
+  meta diária com progresso
+- Sprint de escrita: sessão cronometrada com meta de palavras, acompanhada
+  no editor
+- Análise de texto: palavras e expressões mais repetidas e frases longas
+  demais, por cena ou no livro inteiro
+- Presença na história: em quais cenas cada personagem e local aparece,
+  pelas fichas vinculadas e pelas menções no texto
+- Leitura em voz alta da cena com a voz do aparelho, para revisar pelo
+  ouvido
 - Salvamento automático, versões registradas e restauração
 - Backup completo em JSON (exportar e importar, incluindo a capa)
 - Exportação completa: PDF, EPUB, DOCX, HTML, Markdown, TXT e backup
@@ -91,7 +101,7 @@ npm run build   # build de produção do site em apps/web/dist
 
 As releases são geradas automaticamente pelo GitHub Actions
 (`.github/workflows/release.yml`): a cada atualização na branch `main`
-que toque no aplicativo, a release `v0.7.1` é criada/atualizada com o
+que toque no aplicativo, a release `v0.8.0` é criada/atualizada com o
 ZIP da versão web, os instaladores de Windows, Linux e macOS (Tauri) e
 o APK de Android (Capacitor). A versão web também é publicada no
 GitHub Pages pelo workflow `.github/workflows/pages.yml`.

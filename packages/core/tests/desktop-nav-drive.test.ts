@@ -81,6 +81,6 @@ describe('navegação do PC e janela (0.6.4)', () => {
 
   it('desktop abre maximizado e na versão atual', () => {
     expect(tauriConf.app.windows[0].maximized).toBe(true);
-    expect(tauriConf.version).toBe('0.7.1');
+    expect(tauriConf.version).toBe('0.8.0');
   });
 });

@@ -4,7 +4,8 @@ import {
   Bold, Book, Bookmark, BookOpen, Check, ChevronDown, ChevronRight, Clock, CloudDownload, Copy, Download,
   ChevronUp, FileText, Focus, Highlighter, History, ImagePlus, Italic, Layers, Link2, MapPin, Minus, Moon,
   Info, LoaderCircle, MoreHorizontal, NotebookPen, PanelLeft, PenLine, Pencil, Plus, Quote, RefreshCw,
-  RotateCcw, Save, Search, SeparatorHorizontal, Sun, Trash2, Upload, User, Wrench, X,
+  BarChart3, Pause, Play, Repeat, RotateCcw, Save, Search, SeparatorHorizontal, Square,
+  Sun, Timer, Trash2, Upload, User, Users, Volume2, Wrench, X,
   type LucideIcon,
 } from 'lucide-react';
 import type {
@@ -14,8 +15,8 @@ import { BOOK_FONTS, createProject, nowIso, uid } from '../types';
 import { LocalStorageAdapter, type StorageAdapter } from '../storage';
 import { parseBackup, prepareImportedProject, serializeBackup } from '../backup';
 import {
-  countOccurrences, descendantsOf, exportMarkdown, exportTxt, formatDateTime,
-  orderedNodes, projectFromManuscript, projectWordCount, replaceInProject, slugify,
+  countOccurrences, countWords, descendantsOf, exportMarkdown, exportTxt, formatDateTime,
+  htmlToText, orderedNodes, projectFromManuscript, projectWordCount, replaceInProject, slugify,
 } from '../text';
 import { ConfirmModal, Cover, Modal, Sheet, Toast, downloadFile, fileToCoverDataUrl } from './components';
 import { LOGO_DATA_URL } from './logo';
@@ -25,6 +26,9 @@ import {
 } from '../updates';
 import { decideBack } from '../navigation';
 import { createReviewMark, findReviewRange, pendingReviewMarks, stripReviewMarks } from '../review';
+import {
+  analyzeText, presenceMap, recordWriting, writingStats,
+} from '../tools';
 import { exportDocx, exportEpub, exportHtml, exportPdf } from '../export';
 import { openExportedFile, releaseExportedFile, saveExportedFile } from '../files';
 import {
@@ -35,7 +39,8 @@ import {
 type View = { kind: 'library' } | { kind: 'projectTrash' } | { kind: 'settings' } | { kind: 'book'; id: string };
 type Tab = 'estrutura' | 'editor' | 'fichas' | 'ferramentas';
 interface DriveConflict { project: Project; file: DriveBackupFile }
-type ToolView = 'indice' | 'livro' | 'tempo' | 'fichas' | 'revisao' | 'buscar' | 'versoes' | 'exportar' | 'lixeira';
+type ToolView = 'indice' | 'livro' | 'tempo' | 'fichas' | 'revisao' | 'buscar' | 'versoes' | 'exportar' | 'lixeira'
+  | 'estatisticas' | 'sprint' | 'analise' | 'presenca' | 'leitura';
 
 const CARD_LABELS: Record<CardType, { plural: string; singular: string; icon: LucideIcon; desc: string }> = {
   personagem: { plural: 'Personagens', singular: 'Personagem', icon: User, desc: 'Perfis, objetivos e conflitos' },
@@ -62,6 +67,27 @@ function AccountAvatar({ picture, small }: { picture?: string | null; small?: bo
     <span className={small ? 'account-generic small' : 'account-generic'} aria-hidden="true">
       <User size={small ? 19 : 22} strokeWidth={2} />
     </span>
+  );
+}
+
+/**
+ * Contador do tamanho da fonte com estado próprio: a folha de opções
+ * é guardada como elemento já montado, então um valor vindo só das
+ * props ficaria congelado no número de quando a folha abriu. Aqui o
+ * número exibido acompanha cada toque em A−/A+ na hora.
+ */
+function FontSizeStepper({ initial, onChange }: { initial: number; onChange: (delta: number) => void }) {
+  const [size, setSize] = useState(initial);
+  const step = (delta: number) => {
+    setSize((v) => Math.min(26, Math.max(14, v + delta)));
+    onChange(delta);
+  };
+  return (
+    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+      <button className="btn" aria-label="Diminuir fonte" onClick={() => step(-1)}>A−</button>
+      <span aria-live="polite" style={{ minWidth: 28, textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}>{size}</span>
+      <button className="btn" aria-label="Aumentar fonte" onClick={() => step(1)}>A+</button>
+    </div>
   );
 }
 
@@ -878,11 +904,11 @@ export function App({ storage }: { storage?: StorageAdapter }) {
           </div>
         </div>
         {row(<Info size={19} strokeWidth={2} />, 'Atualizações',
-          'O Scriptor procura uma nova versão ao abrir e pergunta antes de baixar. A instalação só começa depois da confirmação.',
-          <button className="btn" disabled={checkingUpdate} onClick={() => void checkUpdateManually()}>
+          'Procura uma nova versão ao abrir e pergunta antes de baixar.',
+          <button className="btn" aria-label="Verificar atualizações" disabled={checkingUpdate} onClick={() => void checkUpdateManually()}>
             {checkingUpdate
               ? <><LoaderCircle className="spin" size={16} strokeWidth={2} aria-hidden="true" /> Verificando…</>
-              : 'Verificar atualizações'}
+              : <><span className="btn-label-full">Verificar atualizações</span><span className="btn-label-short">Verificar</span></>}
           </button>)}
 
         </section>
@@ -1274,6 +1300,84 @@ function Workspace(props: WorkspaceProps) {
   const pendingMarks = pendingReviewMarks(p).filter((m) => sceneIds.has(m.sceneId));
   const sceneMarks = scene ? pendingMarks.filter((m) => m.sceneId === scene.id) : [];
 
+  /* Ferramentas de escrita (0.8.0): sprint, análise e leitura em voz alta.
+     O estado fica no Workspace para o sprint continuar enquanto escreve
+     e a leitura não reiniciar ao trocar de painel. */
+  const [sprint, setSprint] = useState<{
+    running: boolean; totalSec: number; remainingSec: number; goal: number; startWords: number;
+  } | null>(null);
+  const [sprintMinutes, setSprintMinutes] = useState(25);
+  const [sprintGoal, setSprintGoal] = useState(500);
+  const sprintWords = sprint ? Math.max(0, projectWordCount(p) - sprint.startWords) : 0;
+  useEffect(() => {
+    if (!sprint?.running) return;
+    const timer = window.setInterval(() => {
+      setSprint((cur) => {
+        if (!cur?.running) return cur;
+        const remainingSec = cur.remainingSec - 1;
+        if (remainingSec > 0) return { ...cur, remainingSec };
+        window.setTimeout(() => showToast('Sprint concluído. Bom trabalho.'), 0);
+        return { ...cur, running: false, remainingSec: 0 };
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sprint?.running]);
+  const startSprint = () => {
+    setSprint({
+      running: true, totalSec: sprintMinutes * 60, remainingSec: sprintMinutes * 60,
+      goal: sprintGoal, startWords: projectWordCount(p),
+    });
+    props.setTab('editor');
+    showToast(`Sprint de ${sprintMinutes} min iniciado.`);
+  };
+  const [analysisScope, setAnalysisScope] = useState<'cena' | 'livro'>('livro');
+  const [ttsState, setTtsState] = useState<'parado' | 'lendo' | 'pausado'>('parado');
+  const [ttsRate, setTtsRate] = useState(1);
+  const [ttsParagraph, setTtsParagraph] = useState(0);
+  const ttsToken = useRef(0);
+  const stopReading = () => {
+    ttsToken.current++;
+    try { window.speechSynthesis?.cancel(); } catch { /* sem voz no aparelho */ }
+    setTtsState('parado');
+    setTtsParagraph(0);
+  };
+  useEffect(() => () => {
+    ttsToken.current++;
+    try { window.speechSynthesis?.cancel(); } catch { /* idem */ }
+  }, []);
+  const startReading = () => {
+    if (!scene || !('speechSynthesis' in window)) {
+      showToast('Leitura em voz alta não disponível neste aparelho.');
+      return;
+    }
+    const paragraphs = htmlToText(scene.content).split(/\n{2,}/).map((x) => x.trim()).filter(Boolean);
+    if (paragraphs.length === 0) { showToast('A cena está vazia.'); return; }
+    stopReading();
+    const token = ++ttsToken.current;
+    const voices = window.speechSynthesis.getVoices();
+    const voice = voices.find((v) => v.lang.toLowerCase().startsWith('pt-br'))
+      ?? voices.find((v) => v.lang.toLowerCase().startsWith('pt'));
+    setTtsState('lendo');
+    const speakFrom = (index: number) => {
+      if (ttsToken.current !== token) return;
+      if (index >= paragraphs.length) { setTtsState('parado'); setTtsParagraph(0); return; }
+      setTtsParagraph(index);
+      const utterance = new SpeechSynthesisUtterance(paragraphs[index]);
+      utterance.lang = voice?.lang ?? 'pt-BR';
+      if (voice) utterance.voice = voice;
+      utterance.rate = ttsRate;
+      utterance.onend = () => speakFrom(index + 1);
+      utterance.onerror = () => { if (ttsToken.current === token) setTtsState('parado'); };
+      window.speechSynthesis.speak(utterance);
+    };
+    speakFrom(0);
+  };
+  const goScene = (sceneId: string) => {
+    props.setSceneId(sceneId);
+    props.setTab('editor');
+  };
+
   useEffect(() => {
     // Recarrega ao trocar de cena e ao voltar para a aba Editor. Só aplica
     // se o conteúdo salvo difere do que está na tela: digitar salva o
@@ -1291,9 +1395,11 @@ function Workspace(props: WorkspaceProps) {
     if (!scene || !editorRef.current) return;
     // O destaque <mark> é só visual: nunca entra no texto salvo/exportado.
     const html = stripReviewMarks(editorRef.current.innerHTML);
+    const added = countWords(html) - countWords(scene.content);
     update((proj) => ({
       ...proj,
       nodes: proj.nodes.map((n) => (n.id === scene.id ? { ...n, content: html } : n)),
+      writingDays: recordWriting(proj.writingDays, added),
     }));
   };
 
@@ -1738,6 +1844,362 @@ function Workspace(props: WorkspaceProps) {
     }));
   const goTool = (tool: ToolView) => { props.setTab('ferramentas'); props.setToolView(tool); };
 
+  /* -------- Ferramentas de escrita (0.8.0) -------- */
+
+  const toolBack = (title: string) => (
+    <div className="back-row">
+      <button className="icon-btn" aria-label="Voltar a Ferramentas" data-tooltip="Voltar"
+        onClick={() => props.setToolView('indice')}>
+        <ArrowLeft size={19} strokeWidth={2} aria-hidden="true" />
+      </button>
+      <h2 style={{ fontSize: 22, flex: 1 }}>{title}</h2>
+    </div>
+  );
+
+  const renderStats = () => {
+    const stats = writingStats(p.writingDays);
+    const goal = p.settings.dailyGoal ?? 0;
+    const goalPct = goal > 0 ? Math.min(100, Math.round((stats.todayWords / goal) * 100)) : 0;
+    const maxDay = Math.max(goal, ...stats.lastDays.map((d) => d.words), 1);
+    const chapters = orderedNodes(p.nodes).filter((n) => n.type === 'chapter');
+    const chapterWords = (chapterId: string) => p.nodes
+      .filter((n) => n.type === 'scene' && n.parentId === chapterId)
+      .reduce((sum, n) => sum + countWords(n.content), 0);
+    const statusCounts = STATUS_OPTIONS.map((status) => ({
+      status,
+      count: scenes.filter((n) => (n.status === 'final' ? 'pronto' : n.status) === status).length,
+    }));
+    return (
+      <div className="content-page">
+        {toolBack('Estatísticas')}
+        <div className="stat-grid">
+          <div className="stat-card">
+            <span className="stat-value">{stats.todayWords.toLocaleString('pt-BR')}</span>
+            <span className="stat-label">palavras hoje</span>
+          </div>
+          <div className="stat-card">
+            <span className="stat-value">{projectWordCount(p).toLocaleString('pt-BR')}</span>
+            <span className="stat-label">palavras no livro</span>
+          </div>
+          <div className="stat-card">
+            <span className="stat-value">{stats.streak}</span>
+            <span className="stat-label">{stats.streak === 1 ? 'dia seguido' : 'dias seguidos'}</span>
+          </div>
+          <div className="stat-card">
+            <span className="stat-value">{stats.averagePerActiveDay.toLocaleString('pt-BR')}</span>
+            <span className="stat-label">média por dia ativo</span>
+          </div>
+        </div>
+        <div className="group-label">Meta diária</div>
+        {goal > 0 ? (
+          <>
+            <div className="progress-track" role="progressbar" aria-valuenow={goalPct} aria-valuemin={0} aria-valuemax={100}
+              aria-label={`Meta diária: ${goalPct}%`}>
+              <div className="progress-fill" style={{ width: `${goalPct}%` }} />
+            </div>
+            <p className="muted small">
+              {stats.todayWords.toLocaleString('pt-BR')} de {goal.toLocaleString('pt-BR')} palavras ({goalPct}%)
+              {goalPct >= 100 ? ' · meta alcançada' : ''}
+            </p>
+          </>
+        ) : (
+          <p className="muted small">Sem meta definida. Defina uma meta diária de palavras:</p>
+        )}
+        <div className="goal-row">
+          {[250, 500, 1000, 2000].map((value) => (
+            <button key={value} className={`btn chip-btn${goal === value ? ' primary' : ''}`}
+              onClick={() => update((proj) => ({ ...proj, settings: { ...proj.settings, dailyGoal: value } }))}>
+              {value.toLocaleString('pt-BR')}
+            </button>
+          ))}
+          {goal > 0 && (
+            <button className="btn chip-btn"
+              onClick={() => update((proj) => ({ ...proj, settings: { ...proj.settings, dailyGoal: undefined } }))}>
+              Sem meta
+            </button>
+          )}
+        </div>
+        <div className="group-label">Últimos 14 dias</div>
+        <div className="day-bars" aria-label="Palavras por dia nos últimos 14 dias">
+          {stats.lastDays.map((day) => (
+            <div key={day.date} className="day-bar-wrap" title={`${day.date}: ${day.words} palavras`}>
+              <div className="day-bar" style={{ height: `${Math.max(3, Math.round((day.words / maxDay) * 100))}%` }} />
+              <span className="day-bar-label">{Number(day.date.slice(8, 10))}</span>
+            </div>
+          ))}
+        </div>
+        {stats.bestDay && (
+          <p className="muted small">
+            Melhor dia: {stats.bestDay.words.toLocaleString('pt-BR')} palavras · {stats.activeDays} dia(s) de escrita registrados
+          </p>
+        )}
+        <div className="group-label">Cenas por status</div>
+        <div className="goal-row">
+          {statusCounts.map(({ status, count }) => (
+            <span key={status} className="scene-chip">
+              <span className={`status-dot ${status}`} aria-hidden="true" /> {STATUS_LABELS[status]} · {count}
+            </span>
+          ))}
+        </div>
+        {chapters.length > 0 && (
+          <>
+            <div className="group-label">Palavras por capítulo</div>
+            {chapters.map((chapter) => (
+              <div key={chapter.id} className="list-row">
+                <span className="index-icon" aria-hidden="true"><BookOpen size={18} strokeWidth={2} /></span>
+                <span className="row-main"><span className="row-title">{chapter.title}</span></span>
+                <span className="count-badge">{chapterWords(chapter.id).toLocaleString('pt-BR')}</span>
+              </div>
+            ))}
+          </>
+        )}
+      </div>
+    );
+  };
+
+  const formatClock = (sec: number) =>
+    `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+
+  const renderSprint = () => {
+    const pct = sprint && sprint.goal > 0
+      ? Math.min(100, Math.round((sprintWords / sprint.goal) * 100)) : 0;
+    return (
+      <div className="content-page">
+        {toolBack('Sprint de escrita')}
+        <p className="muted small">
+          Sessão cronometrada com meta de palavras. Ao iniciar, o editor abre e a
+          faixa do sprint acompanha o tempo e o progresso enquanto escreve.
+        </p>
+        {!sprint ? (
+          <>
+            <div className="group-label">Duração</div>
+            <div className="goal-row">
+              {[10, 15, 25, 50].map((minutes) => (
+                <button key={minutes} className={`btn chip-btn${sprintMinutes === minutes ? ' primary' : ''}`}
+                  onClick={() => setSprintMinutes(minutes)}>{minutes} min</button>
+              ))}
+            </div>
+            <div className="group-label">Meta da sessão</div>
+            <div className="goal-row">
+              {[200, 300, 500, 800, 1000].map((words) => (
+                <button key={words} className={`btn chip-btn${sprintGoal === words ? ' primary' : ''}`}
+                  onClick={() => setSprintGoal(words)}>{words} palavras</button>
+              ))}
+            </div>
+            <p style={{ marginTop: 18 }}>
+              <button className="btn primary" onClick={startSprint}>
+                <Play size={16} strokeWidth={2} aria-hidden="true" /> Iniciar sprint
+              </button>
+            </p>
+          </>
+        ) : (
+          <>
+            <div className="sprint-clock" aria-live="polite">{formatClock(sprint.remainingSec)}</div>
+            <div className="progress-track" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}
+              aria-label={`Sprint: ${pct}% da meta`}>
+              <div className="progress-fill" style={{ width: `${pct}%` }} />
+            </div>
+            <p className="muted small">
+              {sprintWords.toLocaleString('pt-BR')} de {sprint.goal.toLocaleString('pt-BR')} palavras ({pct}%)
+              {sprint.remainingSec === 0 ? ' · tempo concluído' : sprint.running ? ' · em andamento' : ' · pausado'}
+            </p>
+            <div className="goal-row">
+              {sprint.remainingSec > 0 && (
+                <button className="btn" onClick={() => setSprint((cur) => cur ? { ...cur, running: !cur.running } : cur)}>
+                  {sprint.running
+                    ? <><Pause size={15} strokeWidth={2} aria-hidden="true" /> Pausar</>
+                    : <><Play size={15} strokeWidth={2} aria-hidden="true" /> Continuar</>}
+                </button>
+              )}
+              <button className="btn" onClick={() => props.setTab('editor')}>
+                <PenLine size={15} strokeWidth={2} aria-hidden="true" /> Ir ao editor
+              </button>
+              <button className="btn danger" onClick={() => {
+                showToast(`Sprint encerrado: ${sprintWords.toLocaleString('pt-BR')} palavras.`);
+                setSprint(null);
+              }}>
+                <Square size={15} strokeWidth={2} aria-hidden="true" /> Encerrar
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  };
+
+  const renderAnalysis = () => {
+    const targetScenes = analysisScope === 'cena' && scene ? [scene] : scenes;
+    const analysis = analyzeText(targetScenes);
+    return (
+      <div className="content-page">
+        {toolBack('Análise de texto')}
+        <div className="goal-row" role="group" aria-label="Alcance da análise">
+          <button className={`btn chip-btn${analysisScope === 'cena' ? ' primary' : ''}`}
+            onClick={() => setAnalysisScope('cena')}>Cena atual</button>
+          <button className={`btn chip-btn${analysisScope === 'livro' ? ' primary' : ''}`}
+            onClick={() => setAnalysisScope('livro')}>Livro inteiro</button>
+        </div>
+        <p className="muted small">
+          {analysis.totalWords.toLocaleString('pt-BR')} palavras · {analysis.sentences} frases ·
+          média de {analysis.averageSentenceWords.toLocaleString('pt-BR')} palavras por frase
+        </p>
+        <div className="group-label">Palavras mais repetidas</div>
+        {analysis.repeatedWords.length === 0
+          ? <div className="empty">Nenhuma repetição relevante por enquanto.</div>
+          : (
+            <div className="goal-row">
+              {analysis.repeatedWords.map((item) => (
+                <span key={item.word} className="scene-chip">{item.word} · {item.count}×</span>
+              ))}
+            </div>
+          )}
+        <div className="group-label">Expressões repetidas</div>
+        {analysis.repeatedPhrases.length === 0
+          ? <div className="empty">Nenhuma expressão repetida 3 vezes ou mais.</div>
+          : analysis.repeatedPhrases.map((item) => (
+            <div key={item.phrase} className="list-row">
+              <span className="index-icon" aria-hidden="true"><Repeat size={18} strokeWidth={2} /></span>
+              <span className="row-main"><span className="row-title">“{item.phrase}”</span></span>
+              <span className="count-badge">{item.count}×</span>
+            </div>
+          ))}
+        <div className="group-label">Frases longas (mais de 35 palavras)</div>
+        {analysis.longSentences.length === 0
+          ? <div className="empty">Nenhuma frase longa demais.</div>
+          : analysis.longSentences.map((item, i) => (
+            <button key={`${item.sceneId}-${i}`} className="list-row analysis-row" onClick={() => goScene(item.sceneId)}>
+              <span className="row-main">
+                <span className="row-title analysis-sentence">{item.text}</span>
+                <span className="row-desc">{item.sceneTitle} · {item.words} palavras</span>
+              </span>
+              <ChevronRight size={18} strokeWidth={2} aria-hidden="true" />
+            </button>
+          ))}
+      </div>
+    );
+  };
+
+  const renderPresence = () => {
+    const entries = presenceMap(p);
+    const orderedScenes = orderedNodes(p.nodes).filter((n) => n.type === 'scene');
+    return (
+      <div className="content-page">
+        {toolBack('Presença na história')}
+        <p className="muted small">
+          Em quais cenas cada personagem e local aparece, pelas fichas vinculadas
+          e pelas menções ao nome no texto.
+        </p>
+        {entries.length === 0 ? (
+          <div className="empty">Crie fichas de personagens e locais para ver o mapa de presença.</div>
+        ) : entries.map((entry) => {
+          const Icon = CARD_LABELS[entry.card.type].icon;
+          return (
+            <div key={entry.card.id} className="presence-card">
+              <div className="presence-head">
+                <span className="index-icon" aria-hidden="true"><Icon size={18} strokeWidth={2} /></span>
+                <span className="row-main">
+                  <span className="row-title">{entry.card.title}</span>
+                  <span className="row-desc">
+                    {CARD_LABELS[entry.card.type].singular} · {entry.sceneIds.length} de {orderedScenes.length} cena(s)
+                    {' · '}{entry.mentions} menção(ões)
+                    {entry.lastSceneIndex < 0
+                      ? ' · ainda não aparece'
+                      : entry.scenesSinceLast > 0
+                        ? ` · ausente há ${entry.scenesSinceLast} cena(s)`
+                        : ' · aparece na última cena'}
+                  </span>
+                </span>
+              </div>
+              {entry.sceneIds.length > 0 && (
+                <div className="goal-row presence-scenes">
+                  {entry.sceneIds.map((sceneId) => {
+                    const target = orderedScenes.find((n) => n.id === sceneId);
+                    if (!target) return null;
+                    return (
+                      <button key={sceneId} className="btn chip-btn" onClick={() => goScene(sceneId)}>
+                        {target.title}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const renderListen = () => {
+    const paragraphs = scene
+      ? htmlToText(scene.content).split(/\n{2,}/).map((x) => x.trim()).filter(Boolean)
+      : [];
+    const supported = typeof window !== 'undefined' && 'speechSynthesis' in window;
+    return (
+      <div className="content-page">
+        {toolBack('Leitura em voz alta')}
+        <p className="muted small">
+          Ouça a cena atual com a voz do aparelho para revisar pelo ouvido.
+          {scene ? ` Cena: ${scene.title}.` : ''}
+        </p>
+        {!supported ? (
+          <div className="empty">Leitura em voz alta não disponível neste aparelho.</div>
+        ) : paragraphs.length === 0 ? (
+          <div className="empty">A cena atual está vazia.</div>
+        ) : (
+          <>
+            <div className="goal-row">
+              {ttsState === 'parado' && (
+                <button className="btn primary" onClick={startReading}>
+                  <Play size={16} strokeWidth={2} aria-hidden="true" /> Ouvir cena
+                </button>
+              )}
+              {ttsState === 'lendo' && (
+                <button className="btn" onClick={() => { window.speechSynthesis.pause(); setTtsState('pausado'); }}>
+                  <Pause size={16} strokeWidth={2} aria-hidden="true" /> Pausar
+                </button>
+              )}
+              {ttsState === 'pausado' && (
+                <button className="btn primary" onClick={() => { window.speechSynthesis.resume(); setTtsState('lendo'); }}>
+                  <Play size={16} strokeWidth={2} aria-hidden="true" /> Continuar
+                </button>
+              )}
+              {ttsState !== 'parado' && (
+                <button className="btn danger" onClick={stopReading}>
+                  <Square size={16} strokeWidth={2} aria-hidden="true" /> Parar
+                </button>
+              )}
+            </div>
+            <div className="group-label">Velocidade</div>
+            <div className="goal-row">
+              {[0.8, 1, 1.25, 1.5].map((rate) => (
+                <button key={rate} className={`btn chip-btn${ttsRate === rate ? ' primary' : ''}`}
+                  onClick={() => setTtsRate(rate)}>
+                  {rate.toLocaleString('pt-BR')}×
+                </button>
+              ))}
+            </div>
+            <div className="group-label">Texto da cena</div>
+            {paragraphs.map((paragraph, i) => (
+              <p key={i} className={`listen-paragraph${ttsState !== 'parado' && i === ttsParagraph ? ' active' : ''}`}>
+                {paragraph}
+              </p>
+            ))}
+          </>
+        )}
+      </div>
+    );
+  };
+
+  const renderWritingTool = (view: ToolView): ReactNode => {
+    if (view === 'estatisticas') return renderStats();
+    if (view === 'sprint') return renderSprint();
+    if (view === 'analise') return renderAnalysis();
+    if (view === 'presenca') return renderPresence();
+    if (view === 'leitura') return renderListen();
+    return null;
+  };
+
   const linkCardSheet = () => {
     if (!scene) return;
     setOverlay(
@@ -1777,11 +2239,7 @@ function Workspace(props: WorkspaceProps) {
           {BOOK_FONTS.map((f) => <option key={f} value={f} style={{ fontFamily: f }}>{f}</option>)}
         </select>
         <label>Tamanho da fonte</label>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <button className="btn" aria-label="Diminuir fonte" onClick={() => setFontSize(-1)}>A−</button>
-          <span>{p.settings.fontSize}</span>
-          <button className="btn" aria-label="Aumentar fonte" onClick={() => setFontSize(1)}>A+</button>
-        </div>
+        <FontSizeStepper initial={p.settings.fontSize} onChange={setFontSize} />
         <label>Recuo de parágrafo</label>
         <select value={p.settings.indent} onChange={(e) => update((proj) => ({ ...proj, settings: { ...proj.settings, indent: e.target.value as IndentSize } }))}>
           {(Object.keys(INDENT_LABELS) as IndentSize[]).map((k) => <option key={k} value={k}>{INDENT_LABELS[k]}</option>)}
@@ -1847,6 +2305,7 @@ function Workspace(props: WorkspaceProps) {
         <button className={`fmt-btn${currentAlign === 'right' ? ' active' : ''}`} aria-label="Alinhar à direita" aria-pressed={currentAlign === 'right'} data-tooltip={currentAlign === 'right' ? 'Alinhado à direita' : 'Alinhar à direita'} onClick={() => align('right')}><AlignRight size={17} strokeWidth={2} aria-hidden="true" /></button>
         <span className="sep pc-only" />
         <button className="fmt-btn pc-only" aria-label="Diminuir fonte" data-tooltip="Diminuir fonte" onClick={() => setFontSize(-1)}>A−</button>
+        <span className="pc-only font-size-count" aria-label={`Tamanho da fonte: ${p.settings.fontSize}`}>{p.settings.fontSize}</span>
         <button className="fmt-btn pc-only" aria-label="Aumentar fonte" data-tooltip="Aumentar fonte" onClick={() => setFontSize(1)}>A+</button>
         <select className="bar-select pc-only" style={{ width: 148 }} aria-label="Fonte do livro" value={p.settings.font}
           onChange={(e) => update((proj) => ({ ...proj, settings: { ...proj.settings, font: e.target.value } }))}>
@@ -1871,6 +2330,25 @@ function Workspace(props: WorkspaceProps) {
         <button className="fmt-btn pc-only" aria-label="Modo foco" data-tooltip="Modo foco" onClick={() => props.setFocusMode(true)}><Focus size={17} strokeWidth={2} aria-hidden="true" /></button>
         <button className="fmt-btn mobile-only" aria-label="Opções do editor" data-tooltip="Opções" onClick={editorOptions}><MoreHorizontal size={19} strokeWidth={2} aria-hidden="true" /></button>
       </div>
+      {sprint && (
+        <div className="sprint-banner" aria-live="polite">
+          <Timer size={16} strokeWidth={2} aria-hidden="true" />
+          <strong>{formatClock(sprint.remainingSec)}</strong>
+          <span>{sprintWords.toLocaleString('pt-BR')}/{sprint.goal.toLocaleString('pt-BR')} palavras</span>
+          <span className="progress-track sprint-progress">
+            <span className="progress-fill" style={{ width: `${sprint.goal > 0 ? Math.min(100, Math.round((sprintWords / sprint.goal) * 100)) : 0}%` }} />
+          </span>
+          <button className="mini-btn" aria-label={sprint.running ? 'Pausar sprint' : 'Continuar sprint'}
+            data-tooltip={sprint.running ? 'Pausar' : 'Continuar'}
+            onClick={() => setSprint((cur) => cur ? { ...cur, running: !cur.running } : cur)}>
+            {sprint.running ? <Pause size={16} strokeWidth={2} aria-hidden="true" /> : <Play size={16} strokeWidth={2} aria-hidden="true" />}
+          </button>
+          <button className="mini-btn" aria-label="Encerrar sprint" data-tooltip="Encerrar"
+            onClick={() => { showToast(`Sprint encerrado: ${sprintWords.toLocaleString('pt-BR')} palavras.`); setSprint(null); }}>
+            <Square size={16} strokeWidth={2} aria-hidden="true" />
+          </button>
+        </div>
+      )}
       <div className="editor-scroll">
         {scene ? (
           <>
@@ -2145,7 +2623,7 @@ function Workspace(props: WorkspaceProps) {
           <div className="tab-enter" key={props.tab}>
             {props.tab === 'estrutura' || props.tab === 'editor' ? renderStructure() : null}
             {props.tab === 'fichas' && <CardsPanel {...props} renderCards={renderCards} />}
-            {props.tab === 'ferramentas' && <ToolsPanel {...props} renderCards={renderCards} renderReview={renderReview} scene={scene} />}
+            {props.tab === 'ferramentas' && <ToolsPanel {...props} renderCards={renderCards} renderReview={renderReview} renderWritingTool={renderWritingTool} scene={scene} />}
           </div>
         </aside>
         <main className="main-panel">
@@ -2158,13 +2636,13 @@ function Workspace(props: WorkspaceProps) {
           {props.tab !== 'editor' && props.tab !== 'estrutura' && (
             <div className="tab-enter" key={`${props.tab}-${props.toolView}-${props.cardFilter ?? ''}`}>
               {props.tab === 'fichas' && renderCards()}
-              {props.tab === 'ferramentas' && <ToolsPanel {...props} renderCards={renderCards} renderReview={renderReview} scene={scene} />}
+              {props.tab === 'ferramentas' && <ToolsPanel {...props} renderCards={renderCards} renderReview={renderReview} renderWritingTool={renderWritingTool} scene={scene} />}
             </div>
           )}
         </main>
         <aside className="tools-panel">
           <div className="tab-enter" key={props.toolView}>
-            <ToolsPanel {...props} renderCards={renderCards} renderReview={renderReview} scene={scene} />
+            <ToolsPanel {...props} renderCards={renderCards} renderReview={renderReview} renderWritingTool={renderWritingTool} scene={scene} />
           </div>
         </aside>
       </div>
@@ -2207,7 +2685,7 @@ function CardsPanel(props: WorkspaceProps & { renderCards: () => ReactNode }) {
   );
 }
 
-function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; renderReview: () => ReactNode; scene?: BookNode }) {
+function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; renderReview: () => ReactNode; renderWritingTool: (view: ToolView) => ReactNode; scene?: BookNode }) {
   const { project: p, update, setOverlay, closeOverlay, showToast } = props;
   const [versionName, setVersionName] = useState('');
   const [eventQuery, setEventQuery] = useState('');
@@ -2230,6 +2708,9 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
 
   if (props.toolView === 'fichas') return <>{props.renderCards()}</>;
   if (props.toolView === 'revisao') return <>{props.renderReview()}</>;
+  if (['estatisticas', 'sprint', 'analise', 'presenca', 'leitura'].includes(props.toolView)) {
+    return <>{props.renderWritingTool(props.toolView)}</>;
+  }
 
   if (props.toolView === 'livro') {
     return (
@@ -2664,9 +3145,19 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
       ],
     },
     {
+      label: 'Escrita',
+      tools: [
+        { key: 'estatisticas', icon: BarChart3, title: 'Estatísticas', desc: 'Palavras por dia, ritmo e meta diária' },
+        { key: 'sprint', icon: Timer, title: 'Sprint de escrita', desc: 'Sessão cronometrada com meta de palavras' },
+      ],
+    },
+    {
       label: 'Revisão e arquivo',
       tools: [
         { key: 'revisao', icon: Highlighter, title: 'Revisão', desc: 'Trechos marcados para rever', count: pendingReviewMarks(p).length },
+        { key: 'analise', icon: Repeat, title: 'Análise de texto', desc: 'Repetições e frases longas para rever' },
+        { key: 'presenca', icon: Users, title: 'Presença na história', desc: 'Onde cada personagem e local aparece' },
+        { key: 'leitura', icon: Volume2, title: 'Leitura em voz alta', desc: 'Ouvir a cena para revisar pelo ouvido' },
         { key: 'buscar', icon: Search, title: 'Buscar e substituir', desc: 'No texto de todas as cenas' },
         { key: 'versoes', icon: History, title: 'Versões e backup', desc: 'Versões registradas e backup JSON', count: p.versions.length },
         { key: 'exportar', icon: Download, title: 'Exportar', desc: 'PDF, EPUB, DOCX, HTML e mais' },

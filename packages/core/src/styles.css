@@ -956,9 +956,6 @@ img { max-width: 100%; }
 .settings-row .btn { flex: none; min-width: 118px; }
 @media (max-width: 560px) {
   .settings-group { padding: 4px 10px 10px; border-radius: 18px; }
-  .settings-row { flex-wrap: wrap; }
-  .settings-row .btn { min-width: 0; margin-left: 51px; }
-  .settings-row .switch { margin-left: auto; }
 }
 
 /* Ferramentas/Fichas: tudo centralizado na vertical */
@@ -1058,6 +1055,7 @@ img { max-width: 100%; }
 .tree-row { align-items: center; }
 @media (prefers-reduced-motion: reduce) {
   .editor mark.review-mark.flash, .selection-bar, .tab-enter { animation: none !important; }
+  .progress-fill, .listen-paragraph { transition: none; }
 }
 
 /* ===== 0.7.1: contagem enxuta, editor e configurações no celular ===== */
@@ -1067,13 +1065,89 @@ img { max-width: 100%; }
   .format-strip { flex-wrap: nowrap; overflow: hidden; }
 }
 /* Configurações: título/descrição nunca quebram palavra por palavra
-   nem são cortados; em telas estreitas o botão desce para baixo do
-   texto, alinhado com ele. Interruptores continuam na mesma linha. */
+   nem são cortados. */
 .settings-row .row-title, .settings-row .row-desc {
   overflow-wrap: normal; word-break: normal;
   display: block; -webkit-line-clamp: unset; overflow: visible;
 }
+.settings-row .row-desc { overflow-wrap: anywhere; }
+.btn-label-short { display: none; }
+
+/* ===== 0.8.0: ferramentas de escrita ===== */
+.stat-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin: 14px 0 4px; }
+@media (min-width: 760px) { .stat-grid { grid-template-columns: repeat(4, 1fr); } }
+.stat-card {
+  background: var(--paper); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 14px; display: flex; flex-direction: column; gap: 2px; align-items: flex-start;
+}
+.stat-value { font-size: 26px; font-weight: 700; color: var(--accent); line-height: 1.1; }
+.stat-label { font-size: 13px; color: var(--muted); }
+.progress-track {
+  display: block; height: 10px; border-radius: 999px; overflow: hidden;
+  background: var(--surface-2); border: 1px solid var(--border); margin: 8px 0;
+}
+.progress-fill {
+  display: block; height: 100%; border-radius: 999px; background: var(--accent);
+  transition: width .3s ease;
+}
+.goal-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.day-bars {
+  display: flex; align-items: flex-end; gap: 4px; height: 96px;
+  padding: 10px 10px 4px; background: var(--paper);
+  border: 1px solid var(--border); border-radius: var(--radius);
+}
+.day-bar-wrap { flex: 1; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
+.day-bar { width: 100%; max-width: 22px; border-radius: 5px 5px 2px 2px; background: var(--accent); opacity: .85; }
+.day-bar-label { font-size: 10px; color: var(--muted); }
+.sprint-clock { font-size: 56px; font-weight: 700; text-align: center; color: var(--accent); margin: 18px 0 6px; font-variant-numeric: tabular-nums; }
+.sprint-banner {
+  display: flex; align-items: center; gap: 10px; padding: 7px 12px;
+  background: var(--accent-soft); border-bottom: 1px solid var(--border);
+  font-size: 14px; font-variant-numeric: tabular-nums;
+}
+.sprint-banner .sprint-progress { flex: 1; margin: 0; height: 8px; }
+.analysis-row { width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.analysis-sentence {
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  font-weight: 400;
+}
+.presence-card {
+  background: var(--paper); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 12px 13px; margin-bottom: 9px;
+}
+.presence-head { display: flex; align-items: center; gap: 11px; }
+.presence-head .row-main { flex: 1; min-width: 0; }
+.presence-head .row-title { font-weight: 700; overflow-wrap: anywhere; display: block; }
+.presence-head .row-desc { color: var(--muted); font-size: 13px; margin-top: 3px; display: block; }
+.presence-scenes { margin: 10px 0 2px; }
+.listen-paragraph {
+  line-height: 1.65; padding: 8px 10px; border-radius: 10px; margin: 0 0 6px;
+  transition: background-color .2s ease;
+}
+.listen-paragraph.active { background: var(--accent-soft); }
+
+/* ===== 0.8.0 (ajustes): configurações lado a lado no celular ===== */
+/* Botão de ação sempre ao lado do texto, nunca em linha abaixo:
+   ícone menor, texto flexível com quebra natural entre palavras e
+   botão compacto em uma linha só. */
 @media (max-width: 560px) {
-  .settings-row:has(> .btn) .row-main { flex: 1 1 calc(100% - 54px); }
-  .settings-row > .btn { margin-left: 54px; }
+  .settings-group .list-row { padding: 11px 6px; }
+  .settings-row { flex-wrap: nowrap; gap: 10px; }
+  .settings-row .index-icon { width: 40px; height: 40px; border-radius: 12px; }
+  .settings-row .account-avatar, .settings-row .account-generic { width: 40px; height: 40px; }
+  .settings-row .settings-logo { width: 40px; height: 40px; }
+  .settings-row .row-main { flex: 1 1 auto; min-width: 0; }
+  .settings-row .row-title { font-size: 15px; line-height: 1.3; }
+  .settings-row .row-desc { font-size: 12.5px; line-height: 1.45; }
+  .settings-row .btn {
+    flex: none; min-width: 0; margin-left: 0;
+    padding: 8px 13px; font-size: 13.5px; white-space: nowrap;
+  }
+  .settings-row .switch { margin-left: 0; flex: none; }
+  .btn-label-full { display: none; }
+  .btn-label-short { display: inline; }
+}
+.font-size-count {
+  min-width: 26px; text-align: center; font-size: 14px; font-weight: 700;
+  color: var(--dim); font-variant-numeric: tabular-nums; flex: none;
 }
