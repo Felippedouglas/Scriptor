@@ -1,5 +1,6 @@
 import type { AppState, Project } from './types';
-import { emptyState } from './types';
+import { BOOK_FONTS, emptyState } from './types';
+import { sanitizeSceneHtml } from './text';
 import { normalizeReviewMarks } from './review';
 import { normalizeWritingDays } from './tools';
 
@@ -10,7 +11,8 @@ import { normalizeWritingDays } from './tools';
  */
 export interface StorageAdapter {
   load(): AppState;
-  save(state: AppState): void;
+  /** false se não conseguiu gravar (ex.: armazenamento cheio). */
+  save(state: AppState): boolean;
 }
 
 const KEY = 'scriptor-state-v1';
@@ -31,13 +33,17 @@ export function normalizeProject(raw: unknown): Project | null {
     title: typeof p.title === 'string' && p.title ? p.title : 'Sem título',
     author: typeof p.author === 'string' ? p.author : '',
     subtitle: typeof p.subtitle === 'string' ? p.subtitle : '',
-    coverDataUrl: typeof p.coverDataUrl === 'string' ? p.coverDataUrl : null,
+    coverDataUrl: typeof p.coverDataUrl === 'string'
+      && /^data:image\/(jpeg|png|webp);base64,[a-z0-9+/=\s]+$/i.test(p.coverDataUrl)
+      ? p.coverDataUrl : null,
     createdAt: typeof p.createdAt === 'string' ? p.createdAt : new Date().toISOString(),
     updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : new Date().toISOString(),
     deletedAt: typeof p.deletedAt === 'string' ? p.deletedAt : null,
     settings: {
-      font: typeof settings.font === 'string' ? settings.font : 'Georgia',
-      fontSize: typeof settings.fontSize === 'number' ? settings.fontSize : 18,
+      font: typeof settings.font === 'string' && BOOK_FONTS.includes(settings.font)
+        ? settings.font : 'Georgia',
+      fontSize: typeof settings.fontSize === 'number' && Number.isFinite(settings.fontSize)
+        ? Math.min(26, Math.max(14, Math.round(settings.fontSize))) : 18,
       indent: ['nenhum', 'pequeno', 'medio', 'grande'].includes(settings.indent ?? '')
         ? (settings.indent as Project['settings']['indent'])
         : 'medio',
@@ -45,9 +51,19 @@ export function normalizeProject(raw: unknown): Project | null {
         ? Math.round(settings.dailyGoal)
         : undefined,
     },
-    nodes: asArray(p.nodes),
-    cards: asArray(p.cards),
-    events: asArray(p.events),
+    nodes: asArray<Project['nodes'][number]>(p.nodes)
+      .filter((n) => n && typeof n.id === 'string' && typeof n.title === 'string')
+      .map((n) => ({ ...n, content: typeof n.content === 'string' ? sanitizeSceneHtml(n.content) : '' })),
+    cards: asArray<Project['cards'][number]>(p.cards)
+      .filter((c) => c && typeof c.title === 'string')
+      .map((c) => ({
+        ...c,
+        body: typeof c.body === 'string' ? c.body : '',
+        linkedSceneIds: Array.isArray(c.linkedSceneIds)
+          ? c.linkedSceneIds.filter((x) => typeof x === 'string') : [],
+      })),
+    events: asArray<Project['events'][number]>(p.events)
+      .filter((e) => e && typeof e.title === 'string'),
     trash: asArray(p.trash),
     versions: asArray(p.versions),
     reviewMarks: normalizeReviewMarks(p.reviewMarks),
@@ -66,25 +82,39 @@ export function normalizeState(raw: unknown): AppState {
     version: 1,
     theme: parsed.theme === 'light' ? 'light' : 'dark',
     projects,
+    // Estado antigo sem o campo: quem já tem livros não é primeiro
+    // acesso; biblioteca vazia sem o campo ainda vê o tutorial.
+    tutorialSeen: typeof parsed.tutorialSeen === 'boolean'
+      ? parsed.tutorialSeen
+      : projects.length > 0,
   };
 }
 
 export class LocalStorageAdapter implements StorageAdapter {
   load(): AppState {
+    let raw: string | null = null;
     try {
-      const raw = localStorage.getItem(KEY);
+      raw = localStorage.getItem(KEY);
       if (!raw) return emptyState();
       return normalizeState(JSON.parse(raw));
     } catch {
-      return emptyState();
+      // Dado corrompido vai para quarentena em vez de ser sobrescrito
+      // pelo estado vazio no primeiro salvamento automático.
+      try {
+        if (raw && !localStorage.getItem(`${KEY}-quarantine`)) {
+          localStorage.setItem(`${KEY}-quarantine`, raw);
+        }
+      } catch { /* sem espaço nem para a quarentena */ }
+      return { ...emptyState(), tutorialSeen: true };
     }
   }
 
-  save(state: AppState): void {
+  save(state: AppState): boolean {
     try {
       localStorage.setItem(KEY, JSON.stringify(state));
+      return true;
     } catch {
-      // Armazenamento cheio/indisponível: o estado segue em memória.
+      return false;
     }
   }
 }
@@ -94,7 +124,8 @@ export class MemoryAdapter implements StorageAdapter {
   load(): AppState {
     return structuredClone(this.state);
   }
-  save(state: AppState): void {
+  save(state: AppState): boolean {
     this.state = structuredClone(state);
+    return true;
   }
 }

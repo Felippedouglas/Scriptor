@@ -111,7 +111,7 @@ Em **APIs e serviços → Tela de consentimento OAuth** (em contas novas:
 **Google Auth Platform → Branding/Público-alvo**):
 
 - Tipo de usuário: **Externo**.
-- Nome do aplicativo: **Scriptor — Estúdio de Escrita**.
+- Nome do aplicativo: **Scriptor**.
 - E-mail de suporte e de contato: o seu.
 - Escopos: adicione
   `https://www.googleapis.com/auth/drive.file` e os de identidade

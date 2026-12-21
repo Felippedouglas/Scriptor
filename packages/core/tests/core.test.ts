@@ -59,7 +59,7 @@ describe('buscar e substituir', () => {
   it('não toca nas tags e trata a substituição como literal', () => {
     const { html, count } = searchReplaceInHtml('<p title="mar">mar e mar</p>', 'mar', '$&');
     expect(count).toBe(2);
-    expect(html).toBe('<p title="mar">$& e $&</p>');
+    expect(html).toBe('<p title="mar">$&amp; e $&amp;</p>'); // literal e escapado, sem injetar markup
   });
 
   it('conta e substitui no projeto inteiro', () => {

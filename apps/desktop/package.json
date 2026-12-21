@@ -1,6 +1,6 @@
 {
   "name": "@scriptor/desktop",
-  "version": "0.8.2",
+  "version": "0.9.0",
   "private": true,
   "description": "Casca Tauri do Scriptor para Windows, Linux e macOS.",
   "scripts": {

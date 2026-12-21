@@ -1,8 +1,8 @@
 # Scriptor para usuários externos — plano de portabilidade
 
 Data: 19/12/2026
-Objetivo: transformar o Scriptor atual (app dentro do Muse) em plataforma
-independente para usuários externos, com backup/sincronização no Google Drive
+Objetivo: transformar o Scriptor em plataforma independente
+para usuários externos, com backup/sincronização no Google Drive
 de cada usuário, código em repositório no GitHub, documentação e releases
 baixáveis para site, Android, Windows, Linux e macOS.
 
@@ -73,6 +73,25 @@ TypeScript reaproveita o que já existe e foi aprovado.
   a chave de debug: instalável direto, fora da loja. Publicar na Google
   Play exige conta única (US$ 25) e chave de assinatura própria — pode
   ficar para depois.
+- Demora das releases (diagnóstico 0.8.1/0.8.2): não é o aplicativo.
+  O job de publicação (`publish`) depende do job `desktop` inteiro,
+  cuja matriz inclui `macos-latest`; os runners macOS do GitHub são
+  escassos e o job fica na fila ou falha com "job was not acquired by
+  Runner", o que pula a publicação e exige reexecução manual — mesmo
+  com web, Windows, Linux e Android já prontos. Correção proposta
+  para aplicar no workflow no próximo lançamento (autorização do
+  Felipe): separar o macOS da matriz `desktop` em job próprio
+  (`desktop-macos`) e tirar o macOS das dependências do `publish`,
+  que passa a publicar com web + Windows + Linux + Android assim que
+  ficarem prontos; um job final `attach-macos` (needs: publish +
+  desktop-macos, `if: always()`) anexa o `.dmg` à mesma release
+  quando o runner macOS concluir. Assim a release sai no tempo das
+  plataformas rápidas e o macOS entra depois, sem reexecução manual.
+  Alternativa mais simples, se preferir release sempre completa:
+  manter a dependência, mas com `timeout-minutes` no job macOS e
+  reexecução automática dos jobs falhos. O binário universal
+  (Intel + Apple Silicon) também dobra o tempo de compilação do
+  macOS; manter é decisão de compatibilidade, não de velocidade.
 - Assinatura de código: sem certificado, Windows e macOS mostram aviso de
   "editor desconhecido" na primeira instalação. Certificados são pagos e
   podem entrar depois; as primeiras releases podem sair sem assinatura,
@@ -96,7 +115,7 @@ TypeScript reaproveita o que já existe e foi aprovado.
 1. Criar o repositório e a estrutura do projeto (monorepo, núcleo web).
 2. Portar o núcleo: biblioteca, estrutura, editor, fichas, ferramentas,
    linha do tempo, lixeiras, temas e menus — mesmo visual aprovado.
-3. Dados locais + importação do backup JSON atual (migração do Muse).
+3. Dados locais + importação do backup JSON atual.
 4. Exportações e importações de manuscrito.
 5. Google Drive: login, backup, sincronização e conflitos.
 6. Cascas nativas: desktop (Tauri) e Android (Capacitor).

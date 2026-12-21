@@ -16,7 +16,8 @@ import { LocalStorageAdapter, type StorageAdapter } from '../storage';
 import { parseBackup, prepareImportedProject, serializeBackup } from '../backup';
 import {
   countOccurrences, countWords, descendantsOf, exportMarkdown, exportTxt, formatDateTime,
-  htmlToText, orderedNodes, projectFromManuscript, projectWordCount, replaceInProject, slugify,
+  htmlToText, orderedNodes, projectFromManuscript, projectWordCount, replaceInProject,
+  sanitizeSceneHtml, slugify,
 } from '../text';
 import { ConfirmModal, Cover, Modal, Sheet, Toast, downloadFile, fileToCoverDataUrl } from './components';
 import { LOGO_DATA_URL } from './logo';
@@ -27,8 +28,12 @@ import {
 import { decideBack } from '../navigation';
 import { createReviewMark, findReviewRange, pendingReviewMarks, stripReviewMarks } from '../review';
 import {
-  analyzeText, presenceMap, recordWriting, writingStats,
+  analyzeText, bookGoalProgress, chapterRhythm, dialogueRatio, duplicateSceneNodes,
+  exportChapterText, exportSceneText, formatReadingTime, namesWithoutCards, presenceMap,
+  readingTime, recordWriting, sceneLengthOutliers, sentenceVariety, writingPaceForecast,
+  writingStats,
 } from '../tools';
+import { addVersionSnapshot, createVersionSnapshot, maybeCreateAutoVersion, versionKind } from '../history';
 import { exportDocx, exportEpub, exportHtml, exportPdf } from '../export';
 import { openExportedFile, releaseExportedFile, saveExportedFile } from '../files';
 import {
@@ -41,7 +46,7 @@ type View = { kind: 'library' } | { kind: 'projectTrash' } | { kind: 'settings' 
 type Tab = 'estrutura' | 'editor' | 'fichas' | 'ferramentas';
 interface DriveConflict { project: Project; file: DriveBackupFile }
 type ToolView = 'indice' | 'livro' | 'tempo' | 'fichas' | 'revisao' | 'buscar' | 'versoes' | 'exportar' | 'lixeira'
-  | 'estatisticas' | 'sprint' | 'analise' | 'presenca' | 'leitura';
+  | 'estatisticas' | 'sprint' | 'analise' | 'presenca' | 'leitura' | 'oficina';
 
 const CARD_LABELS: Record<CardType, { plural: string; singular: string; icon: LucideIcon; desc: string }> = {
   personagem: { plural: 'Personagens', singular: 'Personagem', icon: User, desc: 'Perfis, objetivos e conflitos' },
@@ -92,6 +97,70 @@ function FontSizeStepper({ initial, onChange }: { initial: number; onChange: (de
   );
 }
 
+
+/** Tutorial de primeiro acesso: principais ferramentas, com Pular e
+ *  "Não exibir novamente". Reabrível em Configurações → Sobre. */
+const TUTORIAL_STEPS: { icon: LucideIcon; title: string; body: string }[] = [
+  { icon: BookOpen, title: 'Biblioteca', body: 'Aqui ficam os livros. Toque em Novo livro para começar, ou no avatar para abrir as Configurações e conectar o Google Drive.' },
+  { icon: Layers, title: 'Estrutura', body: 'Organize o livro em partes, capítulos e cenas. Cada cena guarda o texto, o status e as notas da cena.' },
+  { icon: PenLine, title: 'Editor', body: 'Escreva com formatação, alinhamento, recuo e modo foco. O salvamento é automático, com versões registradas para voltar atrás.' },
+  { icon: User, title: 'Fichas e linha do tempo', body: 'Personagens, locais e notas em fichas próprias, ligáveis às cenas, e a cronologia da história em Ferramentas → Tempo.' },
+  { icon: Wrench, title: 'Ferramentas de escrita e revisão', body: 'Marcações de revisão, estatísticas com meta diária, sprint de escrita, análise de repetições, presença dos personagens e leitura em voz alta da cena.' },
+  { icon: Download, title: 'Exportar e backup', body: 'Exporte em PDF, EPUB, DOCX e outros formatos. Nas Configurações, conecte o Google Drive para backup e sincronização entre aparelhos.' },
+];
+
+function Tutorial({ onClose }: { onClose: (remember: boolean) => void }) {
+  const [step, setStep] = useState(0);
+  const [remember, setRemember] = useState(true);
+  const current = TUTORIAL_STEPS[step];
+  const Icon = current.icon;
+  const last = step === TUTORIAL_STEPS.length - 1;
+  return (
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Tutorial do Scriptor">
+      <div className="modal tutorial">
+        <div className="tutorial-icon" aria-hidden="true"><Icon size={30} strokeWidth={1.8} /></div>
+        <div className="group-label">Tutorial · {step + 1} de {TUTORIAL_STEPS.length}</div>
+        <h2>{current.title}</h2>
+        <p className="tutorial-body">{current.body}</p>
+        <div className="tutorial-dots" aria-hidden="true">
+          {TUTORIAL_STEPS.map((s, i) => (
+            <span key={s.title} className={i === step ? 'active' : ''} />
+          ))}
+        </div>
+        <label className="tutorial-remember">
+          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+          Não exibir novamente
+        </label>
+        <div className="modal-actions tutorial-actions">
+          <button className="btn" onClick={() => onClose(remember)}>Pular</button>
+          <span style={{ flex: 1 }} />
+          {step > 0 && (
+            <button className="btn" onClick={() => setStep(step - 1)}>Anterior</button>
+          )}
+          {last
+            ? <button className="btn primary" onClick={() => onClose(true)}>Começar</button>
+            : <button className="btn primary" onClick={() => setStep(step + 1)}>Próximo</button>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* Preferências deste aparelho (0.9.0): largura da coluna de escrita,
+   pausa para versão automática e lembrete de backup. */
+export interface AppPrefs { editorWidth: 'estreita' | 'padrao' | 'larga'; autoVersionMinutes: number; backupReminder: boolean }
+export function readAppPrefs(): AppPrefs {
+  const base: AppPrefs = { editorWidth: 'padrao', autoVersionMinutes: 2, backupReminder: true };
+  try {
+    const raw = localStorage.getItem('scriptor-prefs-v1');
+    if (raw) return { ...base, ...JSON.parse(raw) };
+  } catch { /* padrão */ }
+  return base;
+}
+export function writeAppPrefs(prefs: AppPrefs) {
+  try { localStorage.setItem('scriptor-prefs-v1', JSON.stringify(prefs)); } catch { /* sem persistência */ }
+}
+
 export function App({ storage }: { storage?: StorageAdapter }) {
   const adapter = useMemo(() => storage ?? new LocalStorageAdapter(), [storage]);
   const [state, setState] = useState<AppState>(() => adapter.load());
@@ -107,6 +176,12 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   /* Configurações (0.8.2): opção sob o mouse/foco alimenta o painel
      de detalhes à direita no PC. */
   const [settingsDetail, setSettingsDetail] = useState<{ title: string; body: string } | null>(null);
+  const [showTutorial, setShowTutorial] = useState(() => !state.tutorialSeen);
+  const closeTutorial = (remember: boolean) => {
+    setShowTutorial(false);
+    if (remember) setState((st) => ({ ...st, tutorialSeen: true }));
+  };
+  const tutorialNode = showTutorial ? <Tutorial onClose={closeTutorial} /> : null;
   const saveTimer = useRef<number | undefined>(undefined);
   const toastTimer = useRef<number | undefined>(undefined);
 
@@ -146,6 +221,48 @@ export function App({ storage }: { storage?: StorageAdapter }) {
     try { localStorage.setItem('scriptor-drive-v1', JSON.stringify({ ...drivePrefs, prefsVersion: 3 })); } catch { /* sem persistência */ }
   }, [drivePrefs]);
 
+  const [appPrefs, setAppPrefs] = useState<AppPrefs>(() => readAppPrefs());
+  useEffect(() => { writeAppPrefs(appPrefs); }, [appPrefs]);
+
+  /* Versões automáticas (0.9.0): quando a escrita pausa pelo tempo
+     escolhido e o livro mudou desde a última versão, guarda uma
+     versão no histórico (que viaja no backup e no Drive). */
+  useEffect(() => {
+    if (!appPrefs.autoVersionMinutes) return;
+    const timer = window.setInterval(() => {
+      setState((st) => {
+        let changed = false;
+        const projects = st.projects.map((proj) => {
+          if (proj.deletedAt) return proj;
+          const result = maybeCreateAutoVersion({
+            project: proj,
+            lastEditedAt: proj.updatedAt,
+            idleMs: appPrefs.autoVersionMinutes * 60_000,
+          });
+          if (result.snapshot) changed = true;
+          return result.project;
+        });
+        return changed ? { ...st, projects } : st;
+      });
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [appPrefs.autoVersionMinutes]);
+
+  /* Lembrete de backup (0.9.0): avisa uma vez ao abrir se faz mais
+     de uma semana sem sincronizar/exportar. */
+  const backupReminded = useRef(false);
+  useEffect(() => {
+    if (backupReminded.current || !appPrefs.backupReminder) return;
+    backupReminded.current = true;
+    const hasBooks = stateRef.current.projects.some((x) => !x.deletedAt);
+    const last = drivePrefsRef.current.lastSyncAt;
+    const stale = !last || Date.now() - Date.parse(last) > 7 * 24 * 3600_000;
+    if (hasBooks && stale) {
+      const t = window.setTimeout(() => showToast('Faz um tempo sem backup: sincronize com o Google Drive ou exporte um arquivo .scriptor.'), 2500);
+      return () => window.clearTimeout(t);
+    }
+  }, [appPrefs.backupReminder]);
+
   // App nativo edge-to-edge: o CSS reserva a área da barra de status e
   // os ícones dela acompanham o tema (claros no escuro, escuros no claro).
   useEffect(() => {
@@ -159,14 +276,31 @@ export function App({ storage }: { storage?: StorageAdapter }) {
     }
   }, [state.theme]);
 
+  const saveWarned = useRef(false);
   useEffect(() => {
     document.documentElement.dataset.theme = state.theme;
     window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
-      adapter.save(state);
-      setSavedAt(new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
+      if (adapter.save(state)) {
+        saveWarned.current = false;
+        setSavedAt(new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
+      } else if (!saveWarned.current) {
+        saveWarned.current = true;
+        showToast('Não foi possível salvar neste aparelho (armazenamento cheio?). Exporte um backup do livro.');
+      }
     }, 350);
   }, [state, adapter]);
+
+  // Fechar a aba/app não perde a última digitação do debounce.
+  useEffect(() => {
+    const flush = () => { adapter.save(stateRef.current); };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', flush);
+    };
+  }, [adapter]);
 
   /* Botão voltar: fecha folha/modal, volta de tela interna, biblioteca,
      e só então sai. Vale para o voltar do Android (@capacitor/app) e
@@ -914,10 +1048,9 @@ export function App({ storage }: { storage?: StorageAdapter }) {
       </label>
     );
     const connected = driveConnected || drivePrefs.connected;
-    const shownDetail = settingsDetail ?? {
-      title: 'Configurações',
-      body: 'Passe o mouse sobre uma opção para ver aqui o que ela faz, quando usar e o que acontece com os livros. Nada muda só de passar o mouse: a alteração acontece no botão ou no interruptor da própria opção.',
-    };
+    /* 0.9.0: o painel de detalhes só aparece com o mouse (ou foco)
+       sobre uma opção; sem hover, some e a grade usa a tela. */
+    const shownDetail = settingsDetail;
     return (
       <div className="page settings-page" key="settings">
         <div className="back-row">
@@ -928,7 +1061,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
           <h1 style={{ fontSize: 26 }}>Configurações</h1>
         </div>
 
-        <div className="settings-layout">
+        <div className="settings-layout" onMouseLeave={() => setSettingsDetail(null)}>
           <div className="settings-main">
             {/* Conta e Drive enxugado (0.8.2): cabeçalho da conta com
                 Sair, Sincronizar como ação principal e Baixar/Enviar/
@@ -938,18 +1071,23 @@ export function App({ storage }: { storage?: StorageAdapter }) {
               <div className="group-label">Conta e Google Drive</div>
               <div className="settings-account"
                 {...detail(driveAccount?.name ?? 'Google Drive',
-                  'Cada usuário conecta a própria conta do Google. O Scriptor acessa apenas os arquivos de backup que ele mesmo cria na pasta Scriptor do Drive dessa conta — nunca os demais arquivos. Os livros continuam salvos neste aparelho mesmo sem conexão.')}>
+                  'É a conta onde os backups dos seus livros ficam guardados no Google Drive. Só os arquivos que o Scriptor cria na pasta Scriptor são acessados — o resto do seu Drive não é tocado. Mesmo sem internet, os livros continuam salvos neste aparelho.')}>
                 <AccountAvatar picture={driveAccount?.picture} />
                 <div className="row-main">
                   <div className="row-title">{driveAccount?.name ?? 'Google Drive'}</div>
-                  <div className="row-desc">
+                  <div className="row-desc account-desc">
                     {!driveClientId
                       ? 'Sincronização indisponível nesta instalação. O backup local continua ativo.'
                       : connected
-                        ? [driveAccount?.email,
-                            drivePrefs.lastSyncAt ? formatLastSync(drivePrefs.lastSyncAt) : null,
-                          ].filter(Boolean).join(' · ')
-                        : 'Backup dos livros no Drive da própria conta.'}
+                        ? (<>
+                            {driveAccount?.email && (
+                              <span className="account-email" title={driveAccount.email}>{driveAccount.email}</span>
+                            )}
+                            {drivePrefs.lastSyncAt && (
+                              <span className="account-sync">{formatLastSync(drivePrefs.lastSyncAt)}</span>
+                            )}
+                          </>)
+                        : 'Guarde uma cópia dos livros no seu Google Drive.'}
                   </div>
                 </div>
                 {!driveClientId
@@ -977,7 +1115,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
 
               <button className="btn primary settings-sync-main" disabled={!driveClientId || driveSyncingUi}
                 {...detail('Sincronizar agora',
-                  'Envia os livros deste aparelho e recebe os do Drive em uma única ação. Se um livro mudou dos dois lados desde a última sincronização, o Scriptor pergunta qual versão manter — nunca sobrescreve em silêncio. Livro excluído neste aparelho não volta pela sincronização.')}
+                  'Deixa este aparelho e o Google Drive com os mesmos livros: envia o que você escreveu aqui e traz o que foi escrito em outro aparelho. Se o mesmo livro mudou nos dois lugares, você escolhe qual versão manter — nada é apagado sem perguntar.')}
                 onClick={() => void syncDrive({ connect: true })}>
                 <RefreshCw size={17} strokeWidth={2} aria-hidden="true" />
                 {driveActionUi === 'sync' ? 'Sincronizando…' : 'Sincronizar agora'}
@@ -1015,11 +1153,11 @@ export function App({ storage }: { storage?: StorageAdapter }) {
               {row(<RefreshCw size={19} strokeWidth={2} />, 'Sincronização automática',
                 'Ao conectar e, se ligada, também após salvar.',
                 toggle(drivePrefs.autoSync, (v) => setDrivePrefs((d) => ({ ...d, autoSync: v })), 'Sincronização automática'),
-                'Desligada, a sincronização acontece ao conectar e depois só quando solicitada nos botões acima. Ligada, também sincroniza após salvar alterações, mantendo o Drive atualizado sem ação manual.')}
+                'Ligada, o Scriptor envia suas alterações ao Drive sozinho depois de salvar, e você não precisa lembrar de sincronizar. Desligada, a sincronização só acontece quando você toca em Sincronizar agora.')}
               {row(<Save size={19} strokeWidth={2} />, 'Salvar backup no Drive ao sincronizar',
                 'Envia os livros deste aparelho durante a sincronização.',
                 toggle(drivePrefs.saveToDrive, (v) => setDrivePrefs((d) => ({ ...d, saveToDrive: v })), 'Salvar backup no Drive ao sincronizar'),
-                'Controla o lado de envio da sincronização. Desligado, sincronizar só recebe o que está no Drive; Enviar todos continua funcionando como ação explícita, independente deste interruptor.')}
+                'Ligado, sincronizar também manda os livros deste aparelho para o Drive, como cópia de segurança. Desligado, sincronizar só traz o que está no Drive — útil se este aparelho não deve alterar a cópia guardada.')}
             </section>
 
             <div className="settings-grid">
@@ -1027,20 +1165,20 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                 <div className="group-label">Biblioteca</div>
                 {row(<Upload size={19} strokeWidth={2} />, 'Importar manuscrito', 'Arquivo de texto ou Markdown.',
                   <button className="btn" onClick={() => pickFile('.txt,.md,.markdown,text/plain,text/markdown', importManuscriptFile)}>Importar</button>,
-                  'Cria um livro novo a partir de um arquivo .txt ou .md. Títulos marcados no texto viram capítulos e cenas; o arquivo original não é alterado.')}
-                {row(<History size={19} strokeWidth={2} />, 'Importar backup', 'Arquivo JSON de backup do Scriptor.',
-                  <button className="btn" onClick={() => pickFile('.json,application/json', importBackupFile)}>Importar</button>,
-                  'Restaura um livro de um arquivo JSON exportado pelo Scriptor, com estrutura, cenas, fichas, linha do tempo e capa. Entra como livro novo, sem substituir os existentes.')}
+                  'Transforma um arquivo de texto ou Markdown num livro novo, já dividido em capítulos e cenas pelos títulos do texto. O arquivo original fica como está.')}
+                {row(<History size={19} strokeWidth={2} />, 'Importar backup', 'Arquivo .scriptor (ou .json antigo) de um livro.',
+                  <button className="btn" onClick={() => pickFile('.scriptor,.json,application/json', importBackupFile)}>Importar</button>,
+                  'Traz de volta um livro guardado num arquivo .scriptor: texto, capítulos, fichas, linha do tempo, capa e histórico de versões. Ele entra como um livro novo, sem apagar nem substituir os que já estão na biblioteca. Arquivos .json de versões antigas também funcionam.')}
                 {row(<Trash2 size={19} strokeWidth={2} />, 'Lixeira',
                   `${state.projects.filter((x) => x.deletedAt).length} livro(s) excluído(s).`,
                   <button className="btn" onClick={() => setView({ kind: 'projectTrash' })}>Abrir</button>,
-                  'Livros excluídos ficam na lixeira e podem ser restaurados. Só somem de vez ao limpar a lixeira ou excluir definitivamente um item dela.')}
+                  'Livros que você excluiu ficam guardados aqui e podem voltar para a biblioteca. Eles só somem de vez quando você limpa a lixeira.')}
               </section>
 
               <section className="settings-group" aria-label="Aparência e sobre" id="config-aparencia">
                 <div className="group-label">Aparência</div>
                 <div className="list-row settings-row"
-                  {...detail('Tema', 'Alterna entre tema escuro e claro em todo o aplicativo, incluindo editor e ferramentas. A escolha fica salva neste aparelho e não altera o conteúdo nem a exportação dos livros.')}>
+                  {...detail('Tema', 'Escolha a aparência que cansa menos a vista: escuro para escrever à noite, claro para ambientes bem iluminados. A escolha vale para todo o aplicativo e fica salva neste aparelho.')}>
                   <span className="index-icon" aria-hidden="true">
                     {state.theme === 'dark' ? <Moon size={19} strokeWidth={2} /> : <Sun size={19} strokeWidth={2} />}
                   </span>
@@ -1055,33 +1193,79 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                       onClick={() => setState((st) => ({ ...st, theme: 'dark' }))}>Escuro</button>
                   </div>
                 </div>
+                <div className="group-label">Escrita</div>
+                <div className="list-row settings-row"
+                  {...detail('Largura da coluna de escrita', 'Deixa a coluna do texto mais estreita ou mais larga no editor. Coluna estreita ajuda a concentrar e revisar linha a linha; larga aproveita telas grandes. Não muda o livro nem a exportação.')}>
+                  <span className="index-icon" aria-hidden="true"><PenLine size={19} strokeWidth={2} /></span>
+                  <div className="row-main">
+                    <div className="row-title">Largura da coluna</div>
+                    <div className="row-desc">Espaço do texto no editor.</div>
+                  </div>
+                  <div className="segmented" role="group" aria-label="Largura da coluna de escrita">
+                    {([['estreita', 'Estreita'], ['padrao', 'Padrão'], ['larga', 'Larga']] as const).map(([value, label]) => (
+                      <button key={value} className={appPrefs.editorWidth === value ? 'active' : ''}
+                        aria-pressed={appPrefs.editorWidth === value}
+                        onClick={() => setAppPrefs((x) => ({ ...x, editorWidth: value }))}>{label}</button>
+                    ))}
+                  </div>
+                </div>
+                <div className="list-row settings-row"
+                  {...detail('Versões automáticas', 'Quando você para de escrever por esse tempo e o livro mudou, o Scriptor guarda uma versão no histórico, com o resumo do que mudou. Dá para voltar a qualquer versão em Ferramentas, Versões e backup. As versões vão junto no backup e no Drive.')}>
+                  <span className="index-icon" aria-hidden="true"><History size={19} strokeWidth={2} /></span>
+                  <div className="row-main">
+                    <div className="row-title">Versões automáticas</div>
+                    <div className="row-desc">Guardar versão após uma pausa na escrita.</div>
+                  </div>
+                  <div className="segmented" role="group" aria-label="Pausa para versão automática">
+                    {([[0, 'Não'], [2, '2 min'], [5, '5 min'], [15, '15 min']] as const).map(([value, label]) => (
+                      <button key={value} className={appPrefs.autoVersionMinutes === value ? 'active' : ''}
+                        aria-pressed={appPrefs.autoVersionMinutes === value}
+                        onClick={() => setAppPrefs((x) => ({ ...x, autoVersionMinutes: value }))}>{label}</button>
+                    ))}
+                  </div>
+                </div>
+                {row(<Save size={19} strokeWidth={2} />, 'Lembrete de backup',
+                  'Avisar se passar uma semana sem backup.',
+                  toggle(appPrefs.backupReminder, (v) => setAppPrefs((x) => ({ ...x, backupReminder: v })), 'Lembrete de backup'),
+                  'Se passar uma semana sem sincronizar com o Drive, o Scriptor lembra você ao abrir, para o livro não ficar só neste aparelho.')}
                 <div className="group-label">Sobre</div>
                 <div className="list-row settings-row"
-                  {...detail('Scriptor — Estúdio de Escrita', `Versão ${APP_VERSION} instalada neste aparelho. A biblioteca, os livros e as configurações ficam salvos localmente; o backup no Drive é opcional e usa a conta de cada usuário.`)}>
+                  {...detail('Scriptor', `Você está usando a versão ${APP_VERSION}. Seus livros ficam salvos neste aparelho; conectar o Google Drive é opcional e serve para ter uma cópia de segurança e escrever em outro aparelho.`)}>
                   <img className="settings-logo" src={LOGO_DATA_URL} alt="Logo do Scriptor" />
                   <div className="row-main">
-                    <div className="row-title">Scriptor — Estúdio de Escrita</div>
+                    <div className="row-title">Scriptor</div>
                     <div className="row-desc">Versão {APP_VERSION}</div>
                   </div>
                 </div>
-                {row(<Info size={19} strokeWidth={2} />, 'Atualizações',
-                  'Procura nova versão e pergunta antes de baixar.',
+                <div className="list-row settings-row settings-update-row"
+                  {...detail('Atualizações', 'Veja se já saiu uma versão mais nova do Scriptor, com correções e ferramentas novas. Se houver, você decide se baixa agora; seus livros não são apagados na atualização.')}>
+                  <span className="index-icon" aria-hidden="true"><Info size={19} strokeWidth={2} /></span>
+                  <div className="row-main">
+                    <div className="row-title">Atualizações</div>
+                    <div className="row-desc">Versão {APP_VERSION} instalada. Verifique se há uma mais nova.</div>
+                  </div>
                   <button className="btn" aria-label="Verificar atualizações" disabled={checkingUpdate} onClick={() => void checkUpdateManually()}>
                     {checkingUpdate
                       ? <><LoaderCircle className="spin" size={16} strokeWidth={2} aria-hidden="true" /> Verificando…</>
                       : <><span className="btn-label-full">Verificar atualizações</span><span className="btn-label-short">Verificar</span></>}
-                  </button>,
-                  'Ao abrir, o aplicativo procura uma nova versão e pergunta antes de baixar, mostrando o progresso e pedindo confirmação para instalar. Este botão faz a mesma procura agora, sem esperar a próxima abertura.')}
+                  </button>
+                </div>
+                {row(<BookOpen size={19} strokeWidth={2} />, 'Tutorial',
+                  'Rever as principais ferramentas do aplicativo.',
+                  <button className="btn" onClick={() => setShowTutorial(true)}>Ver tutorial</button>,
+                  'Um passeio rápido pelas principais ferramentas: biblioteca, estrutura, editor, fichas, revisão, exportação e backup. Bom para relembrar onde fica cada coisa.')}
               </section>
             </div>
           </div>
 
-          <aside className="settings-detail" aria-live="polite">
-            <div className="settings-detail-card" key={shownDetail.title}>
-              <div className="group-label">Detalhes</div>
-              <h2>{shownDetail.title}</h2>
-              <p>{shownDetail.body}</p>
-            </div>
+          <aside className={`settings-detail${shownDetail ? ' visible' : ''}`} aria-live="polite" aria-hidden={!shownDetail}>
+            {shownDetail && (
+              <div className="settings-detail-card" key={shownDetail.title}>
+                <div className="group-label">Detalhes</div>
+                <h2>{shownDetail.title}</h2>
+                <p>{shownDetail.body}</p>
+              </div>
+            )}
           </aside>
         </div>
       </div>
@@ -1105,10 +1289,6 @@ export function App({ storage }: { storage?: StorageAdapter }) {
         </div>
         <div className="library-heading">
           <h1 className="library-title">Biblioteca</h1>
-          <p className="library-desc">
-            Aplicativo para escrever livros, com estrutura, editor, fichas, linha do tempo,
-            backup automático e exportação.
-          </p>
         </div>
         {books.length === 0 ? (
           <div className="empty-box">
@@ -1207,9 +1387,9 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   };
 
   const toastNode = toast ? <Toast message={toast} onDismiss={dismissToast} /> : null;
-  if (view.kind === 'library') return <>{renderLibrary()}{overlay}{renderUpdateModal()}{toastNode}</>;
-  if (view.kind === 'settings') return <>{renderSettings()}{overlay}{renderUpdateModal()}{toastNode}</>;
-  if (view.kind === 'projectTrash') return <>{renderProjectTrash()}{overlay}{renderUpdateModal()}{toastNode}</>;
+  if (view.kind === 'library') return <>{renderLibrary()}{overlay}{renderUpdateModal()}{toastNode}{tutorialNode}</>;
+  if (view.kind === 'settings') return <>{renderSettings()}{overlay}{renderUpdateModal()}{toastNode}{tutorialNode}</>;
+  if (view.kind === 'projectTrash') return <>{renderProjectTrash()}{overlay}{renderUpdateModal()}{toastNode}{tutorialNode}</>;
   if (!project) {
     return (
       <div className="page">
@@ -1921,6 +2101,30 @@ function Workspace(props: WorkspaceProps) {
             if (title) update((proj) => ({ ...proj, nodes: proj.nodes.map((n) => (n.id === node.id ? { ...n, title } : n)) }));
           }),
         },
+        ...(node.type === 'scene'
+          ? [{
+            label: 'Duplicar cena', icon: Copy,
+            onClick: () => {
+              const dup = duplicateSceneNodes(p, node.id);
+              if (!dup) return;
+              update((proj) => ({
+                ...proj,
+                nodes: [...proj.nodes.map((n) => { const r = dup.renumberedSiblings.find((x) => x.id === n.id); return r ? { ...n, order: r.order } : n; }), ...dup.nodes],
+              }));
+              props.setSceneId(dup.newSceneId);
+              showToast('Cena duplicada.');
+            },
+          }]
+          : []),
+        ...(node.type !== 'scene'
+          ? [{
+            label: 'Exportar capítulo (.txt)', icon: Download,
+            onClick: () => {
+              const ex = exportChapterText(p, node.id);
+              if (ex) downloadFile(`${ex.fileNameBase}.txt`, ex.txt, 'text/plain;charset=utf-8');
+            },
+          }]
+          : []),
         { label: 'Mover para cima', icon: ArrowUp, onClick: () => moveNode(node, -1) },
         { label: 'Mover para baixo', icon: ArrowDown, onClick: () => moveNode(node, 1) },
         { label: 'Mover para a lixeira', icon: Trash2, danger: true, onClick: () => deleteNode(node) },
@@ -2405,12 +2609,94 @@ function Workspace(props: WorkspaceProps) {
     );
   };
 
+
+  /* Oficina do texto (0.9.0): leitura, diálogo, ritmo, nomes sem
+     ficha, frases, cenas fora da média, meta do livro e previsão. */
+  const renderOficina = () => {
+    const reading = readingTime(p);
+    const dialogue = dialogueRatio(p);
+    const rhythm = chapterRhythm(p);
+    const names = namesWithoutCards(p);
+    const variety = sentenceVariety(p);
+    const outliers = sceneLengthOutliers(p);
+    const goal = p.settings.bookGoal ?? 0;
+    const progress = bookGoalProgress(p, goal);
+    const forecast = writingPaceForecast(p.writingDays, goal, progress.currentWords);
+    const maxChapter = Math.max(1, ...rhythm.chapters.map((c) => c.words));
+    return (
+      <div className="content-page">
+        {toolBack('Oficina do texto')}
+        <div className="group-label">Tempo de leitura</div>
+        <p className="muted small">O livro inteiro leva cerca de <strong>{formatReadingTime(reading.totalMinutes)}</strong> para ler ({reading.totalWords.toLocaleString('pt-BR')} palavras).</p>
+        {reading.chapters.map((c) => (
+          <div key={c.chapterId ?? 'sem-capitulo'} className="list-row">
+            <div className="row-main"><div className="row-title">{c.title}</div>
+            <div className="row-desc">{c.words.toLocaleString('pt-BR')} palavras · {c.sceneCount} cena(s)</div></div>
+            <span className="count-badge">{formatReadingTime(c.minutes)}</span>
+          </div>
+        ))}
+        <div className="group-label">Diálogo e narração</div>
+        <p className="muted small">{dialogue.dialoguePercent}% do texto é diálogo e {dialogue.narrationPercent}% é narração.</p>
+        <div className="group-label">Ritmo por capítulo</div>
+        {rhythm.chapters.map((c) => (
+          <div key={c.id ?? 'sem'} className="list-row">
+            <div className="row-main"><div className="row-title">{c.title}</div>
+            <div className="row-desc">{c.words.toLocaleString('pt-BR')} palavras · {c.sceneCount} cena(s)</div>
+            <div className="progress-track" aria-hidden="true"><div className="progress-fill" style={{ width: `${Math.round((c.words / maxChapter) * 100)}%` }} /></div></div>
+          </div>
+        ))}
+        <div className="group-label">Nomes sem ficha</div>
+        {names.length === 0
+          ? <p className="muted small">Nenhum nome frequente sem ficha.</p>
+          : names.slice(0, 15).map((n) => (
+            <div key={n.name} className="list-row">
+              <div className="row-main"><div className="row-title">{n.name}</div>
+              <div className="row-desc">Aparece {n.count} vez(es) no texto.</div></div>
+              <button className="btn chip-btn" onClick={() => update((proj) => ({
+                ...proj,
+                cards: [...proj.cards, { id: uid(), type: 'personagem', title: n.name, body: '', linkedSceneIds: [], updatedAt: nowIso() }],
+              }))}>Criar ficha</button>
+            </div>
+          ))}
+        <div className="group-label">Frases</div>
+        <p className="muted small">Curtas {variety.short.percent}% · médias {variety.medium.percent}% · longas {variety.long.percent}% (média de {variety.averageWords} palavras por frase).</p>
+        <div className="group-label">Cenas fora da média</div>
+        {outliers.outliers.length === 0
+          ? <p className="muted small">Nenhuma cena muito fora da média de {Math.round(outliers.averageWords)} palavras.</p>
+          : outliers.outliers.map((o) => (
+            <div key={o.sceneId} className="list-row">
+              <div className="row-main"><div className="row-title">{o.sceneTitle}</div>
+              <div className="row-desc">{o.words.toLocaleString('pt-BR')} palavras ({o.kind === 'longa' ? 'bem mais longa' : 'bem mais curta'} que a média).</div></div>
+              <button className="btn chip-btn" onClick={() => goScene(o.sceneId)}>Abrir</button>
+            </div>
+          ))}
+        <div className="group-label">Meta do livro</div>
+        <div className="goal-row">
+          {[0, 30000, 50000, 80000, 100000].map((value) => (
+            <button key={value} className={`btn chip-btn${goal === value ? ' primary' : ''}`}
+              onClick={() => update((proj) => ({ ...proj, settings: { ...proj.settings, bookGoal: value || undefined } }))}>
+              {value === 0 ? 'Sem meta' : `${value / 1000} mil`}
+            </button>
+          ))}
+        </div>
+        {goal > 0 && (
+          <>
+            <p className="muted small">{progress.currentWords.toLocaleString('pt-BR')} de {goal.toLocaleString('pt-BR')} palavras ({progress.percent}%). Faltam {progress.remainingWords.toLocaleString('pt-BR')}.</p>
+            <div className="progress-track" aria-hidden="true"><div className="progress-fill" style={{ width: `${progress.percentCapped}%` }} /></div>
+            {forecast.estimatedDate && <p className="muted small">No ritmo recente, a meta chega por volta de {forecast.estimatedDate.split('-').reverse().join('/')}.</p>}
+          </>
+        )}
+      </div>
+    );
+  };
+
   const renderWritingTool = (view: ToolView): ReactNode => {
     if (view === 'estatisticas') return renderStats();
     if (view === 'sprint') return renderSprint();
     if (view === 'analise') return renderAnalysis();
     if (view === 'presenca') return renderPresence();
     if (view === 'leitura') return renderListen();
+    if (view === 'oficina') return renderOficina();
     return null;
   };
 
@@ -2614,8 +2900,16 @@ function Workspace(props: WorkspaceProps) {
               role="textbox"
               aria-multiline="true"
               aria-label={`Texto da cena ${scene.title}`}
-              style={{ fontFamily: p.settings.font, fontSize: p.settings.fontSize }}
+              style={{ fontFamily: p.settings.font, fontSize: p.settings.fontSize, maxWidth: readAppPrefs().editorWidth === 'estreita' ? 560 : readAppPrefs().editorWidth === 'larga' ? 920 : 736 }}
               onInput={saveEditor}
+              onPaste={(e) => {
+                // Colagem entra só com a formatação do editor: sem
+                // script, sem estilos externos, sem perder o texto.
+                const html = e.clipboardData.getData('text/html');
+                if (!html) return;
+                e.preventDefault();
+                document.execCommand('insertHTML', false, sanitizeSceneHtml(html));
+              }}
               onBlur={applyReviewHighlights}
               onClick={(e) => {
                 const el = (e.target as HTMLElement).closest('mark.review-mark') as HTMLElement | null;
@@ -2925,7 +3219,7 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
 
   if (props.toolView === 'fichas') return <>{props.renderCards()}</>;
   if (props.toolView === 'revisao') return <>{props.renderReview()}</>;
-  if (['estatisticas', 'sprint', 'analise', 'presenca', 'leitura'].includes(props.toolView)) {
+  if (['estatisticas', 'sprint', 'analise', 'presenca', 'leitura', 'oficina'].includes(props.toolView)) {
     return <>{props.renderWritingTool(props.toolView)}</>;
   }
 
@@ -3125,7 +3419,7 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
                 ? 'Sincronização indisponível nesta instalação. O backup local continua ativo.'
                 : drive.connected
                   ? `Conectado${drive.lastSyncAt ? ` · ${formatLastSync(drive.lastSyncAt)}` : ''}`
-                  : 'Backup e sincronização dos livros entre aparelhos, no Drive da própria conta.'}
+                  : 'Guarde uma cópia dos livros no seu Google Drive e continue escrevendo em outro aparelho.'}
             </div>
             {drive.configured && drive.connected && (
               <label className="drive-auto">
@@ -3152,31 +3446,24 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
             )}
           </div>
         </div>
-        <p className="muted small">Salvamento automático ativo neste aparelho. Versões registradas permitem voltar a um estado anterior do livro.</p>
+        <p className="muted small">O livro salva sozinho neste aparelho. Versões automáticas guardam o histórico quando a escrita pausa; você também pode guardar uma versão com nome. Restaurar volta o livro àquele momento, e o histórico vai junto no backup e no Drive.</p>
         <div className="version-save-row">
           <input placeholder="Nome da versão (opcional)" aria-label="Nome da versão"
             value={versionName} onChange={(e) => setVersionName(e.target.value)} />
           <button className="btn primary" onClick={() => {
-            update((proj) => {
-              const { versions: _v, ...data } = structuredClone(proj);
-              return {
-                ...proj,
-                versions: [{
-                  id: uid(),
-                  label: versionName.trim() || `Versão de ${formatDateTime(nowIso())}`,
-                  createdAt: nowIso(), data,
-                }, ...proj.versions],
-              };
-            });
+            update((proj) => addVersionSnapshot(proj, createVersionSnapshot(proj, {
+              kind: 'manual',
+              label: versionName.trim() || `Versão de ${formatDateTime(nowIso())}`,
+            })));
             setVersionName('');
             showToast('Versão registrada.');
           }}><Save size={16} strokeWidth={2} aria-hidden="true" /> Guardar</button>
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', margin: '14px 0' }}>
-          <button className="btn" onClick={() => downloadFile(`${slugify(p.title)}-backup.json`, serializeBackup(p), 'application/json')}>
-            <Download size={16} strokeWidth={2} aria-hidden="true" /> Baixar backup completo JSON
+          <button className="btn" onClick={() => downloadFile(`${slugify(p.title)}.scriptor`, serializeBackup(p), 'application/json')}>
+            <Download size={16} strokeWidth={2} aria-hidden="true" /> Baixar backup (.scriptor)
           </button>
-          <button className="btn" onClick={() => props.pickFile('.json,application/json', props.importBackupFile)}>
+          <button className="btn" onClick={() => props.pickFile('.scriptor,.json,application/json', props.importBackupFile)}>
             <Upload size={16} strokeWidth={2} aria-hidden="true" /> Importar backup
           </button>
         </div>
@@ -3184,8 +3471,8 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
           : p.versions.map((v) => (
             <div key={v.id} className="list-row">
               <div className="row-main">
-                <div className="row-title">{v.label}</div>
-                <div className="row-desc">{formatDateTime(v.createdAt)}</div>
+                <div className="row-title">{v.label}{versionKind(v) === 'automatica' ? ' · automática' : ''}</div>
+                <div className="row-desc">{formatDateTime(v.createdAt)}{v.summary ? ` — ${v.summary}` : ''}</div>
               </div>
               <button className="btn chip-btn" onClick={() =>
                 setOverlay(
@@ -3258,7 +3545,8 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
       { label: 'HTML', desc: 'Página única, com capa embutida', action: () => void runExport('HTML', () => new Blob([exportHtml(p)], { type: 'text/html;charset=utf-8' }), `${base}.html`) },
       { label: 'Markdown (.md)', desc: 'Com títulos, negrito, itálico e citações', action: () => void runExport('Markdown', () => new Blob([exportMarkdown(p)], { type: 'text/markdown;charset=utf-8' }), `${base}.md`) },
       { label: 'Texto (.txt)', desc: 'Livro completo em texto puro', action: () => void runExport('Texto', () => new Blob([exportTxt(p)], { type: 'text/plain;charset=utf-8' }), `${base}.txt`) },
-      { label: 'Backup (.json)', desc: 'Livro completo, com capa, fichas e linha do tempo', action: () => void runExport('Backup', () => new Blob([serializeBackup(p)], { type: 'application/json' }), `${base}-backup.json`) },
+      { label: 'Backup (.scriptor)', desc: 'Livro completo, com capa, fichas, linha do tempo e histórico', action: () => void runExport('Backup', () => new Blob([serializeBackup(p)], { type: 'application/json' }), `${base}.scriptor`) },
+      ...(props.scene ? [{ label: 'Cena atual (.txt)', desc: 'Só o texto da cena aberta', action: () => { const ex = exportSceneText(p, props.scene!.id); if (ex) void runExport('Cena', () => new Blob([ex.txt], { type: 'text/plain;charset=utf-8' }), `${ex.fileNameBase}.txt`); } }] : []),
     ];
     return (
       <div className="content-page">
@@ -3375,8 +3663,9 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
         { key: 'analise', icon: Repeat, title: 'Análise de texto', desc: 'Repetições e frases longas para rever' },
         { key: 'presenca', icon: Users, title: 'Presença na história', desc: 'Onde cada personagem e local aparece' },
         { key: 'leitura', icon: Volume2, title: 'Leitura em voz alta', desc: 'Ouvir a cena para revisar pelo ouvido' },
+        { key: 'oficina', icon: Wrench, title: 'Oficina do texto', desc: 'Leitura, diálogo, ritmo, meta e nomes sem ficha' },
         { key: 'buscar', icon: Search, title: 'Buscar e substituir', desc: 'No texto de todas as cenas' },
-        { key: 'versoes', icon: History, title: 'Versões e backup', desc: 'Versões registradas e backup JSON', count: p.versions.length },
+        { key: 'versoes', icon: History, title: 'Versões e backup', desc: 'Histórico de versões e backup .scriptor', count: p.versions.length },
         { key: 'exportar', icon: Download, title: 'Exportar', desc: 'PDF, EPUB, DOCX, HTML e mais' },
       ],
     },

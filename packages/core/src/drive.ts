@@ -1,5 +1,7 @@
 import type { Project } from './types';
-import { parseBackup, serializeBackup } from './backup';
+import {
+  BACKUP_EXTENSION, LEGACY_BACKUP_EXTENSION, parseBackup, serializeBackup,
+} from './backup';
 
 /**
  * Backup e sincronização com o Google Drive do próprio usuário.
@@ -19,8 +21,12 @@ import { parseBackup, serializeBackup } from './backup';
  *   mostrar foto, nome e e-mail da conta conectada nas Configurações.
  *   São escopos não sensíveis; quem já tinha conectado pode precisar
  *   confirmar o consentimento uma vez ao reconectar.
- * - Um arquivo JSON versionado por livro (mesmo formato do backup manual,
- *   com capa), dentro da pasta "Scriptor", com nome estável por id.
+ * - Um arquivo `.scriptor` por livro (mesmo formato do backup manual,
+ *   com capa e histórico/versões), dentro da pasta "Scriptor", com nome
+ *   estável por id (`scriptor-<id>.scriptor`). Arquivos antigos
+ *   `scriptor-<id>.json` continuam reconhecidos na listagem e, ao
+ *   enviar, o mesmo arquivo é renomeado para o nome novo (migração sem
+ *   duplicar o livro).
  * - O client ID (tipo "Aplicativo da Web") vem de VITE_GOOGLE_CLIENT_ID
  *   (ver docs/GOOGLE-DRIVE.md). No Android é o mesmo client ID web que
  *   entra no login nativo; o client ID Android (pacote + SHA-1) existe só
@@ -140,13 +146,28 @@ export function getGoogleClientId(): string | null {
   return id ? id : null;
 }
 
-/** Nome estável do arquivo de backup de um livro no Drive. */
+/** Nome estável do arquivo de um livro no Drive: `scriptor-<id>.scriptor`. */
 export function driveFileName(projectId: string): string {
-  return `scriptor-${projectId}.json`;
+  return `scriptor-${projectId}${BACKUP_EXTENSION}`;
 }
 
+/** Nome antigo (pré-0.9.0) do arquivo de um livro no Drive. */
+export function legacyDriveFileName(projectId: string): string {
+  return `scriptor-${projectId}${LEGACY_BACKUP_EXTENSION}`;
+}
+
+/** Verdadeiro se o nome é o antigo `scriptor-<id>.json` (a migrar no envio). */
+export function isLegacyDriveFileName(name: string): boolean {
+  return /^scriptor-.+\.json$/i.test(name);
+}
+
+/**
+ * Id do livro a partir do nome do arquivo no Drive. Aceita o nome novo
+ * (`.scriptor`) e o antigo (`.json`), para arquivos antigos continuarem
+ * reconhecidos/listados.
+ */
 export function projectIdFromDriveFileName(name: string): string | null {
-  const match = /^scriptor-(.+)\.json$/.exec(name);
+  const match = /^scriptor-(.+)\.(?:scriptor|json)$/i.exec(name);
   return match ? match[1] : null;
 }
 
@@ -254,13 +275,22 @@ export function formatLastSync(iso: string, now: Date = new Date()): string {
   return `Sincronizado em ${day}/${month} às ${time}`;
 }
 
-/** Mescla listagens de backups do Drive mantendo a mais recente por livro. */
+/**
+ * Mescla listagens de backups do Drive mantendo um arquivo por livro: o
+ * mais recente. Se um livro tiver o arquivo antigo `.json` e o novo
+ * `.scriptor` (ex.: outro aparelho ainda na versão anterior), ele
+ * aparece uma vez só; em empate de data, o `.scriptor` vence.
+ */
 export function mergeDriveBackups(lists: DriveBackupFile[][]): DriveBackupFile[] {
   const byProject = new Map<string, DriveBackupFile>();
   for (const list of lists) {
     for (const file of list) {
       const current = byProject.get(file.projectId);
-      if (!current || file.modifiedTime > current.modifiedTime) {
+      if (!current
+        || file.modifiedTime > current.modifiedTime
+        || (file.modifiedTime === current.modifiedTime
+          && isLegacyDriveFileName(current.name)
+          && !isLegacyDriveFileName(file.name))) {
         byProject.set(file.projectId, file);
       }
     }
@@ -653,10 +683,22 @@ export class GoogleDriveClient {
     return mergeDriveBackups([files]);
   }
 
-  /** Envia o backup do livro (cria ou atualiza o arquivo no Drive). */
+  /**
+   * Envia o backup do livro (cria ou atualiza o arquivo no Drive),
+   * sempre com o nome novo `scriptor-<id>.scriptor`. Se o arquivo
+   * existente ainda é o antigo `.json`, ele é atualizado e renomeado
+   * no mesmo envio (migração sem duplicar). Sem `existingFileId`,
+   * procura antes um arquivo do livro (novo ou antigo) para atualizar
+   * em vez de criar outro.
+   */
   async uploadBackup(project: Project, existingFileId?: string): Promise<DriveBackupFile> {
     const folderId = await this.ensureFolder();
+    if (!existingFileId) {
+      const found = await this.listBackups().catch(() => [] as DriveBackupFile[]);
+      existingFileId = found.find((f) => f.projectId === project.id)?.fileId;
+    }
     const name = driveFileName(project.id);
+    // No PATCH, `name` nos metadados renomeia o arquivo antigo .json.
     const metadata = existingFileId ? { name } : { name, parents: [folderId] };
     const boundary = `scriptor-${Math.random().toString(36).slice(2)}`;
     const body =

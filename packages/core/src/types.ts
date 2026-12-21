@@ -10,6 +10,8 @@ export interface BookSettings {
   indent: IndentSize;
   /** Meta diária de palavras (0.8.0); ausente/0 = sem meta. */
   dailyGoal?: number;
+  /** Meta total de palavras do livro (0.9.0); ausente/0 = sem meta. */
+  bookGoal?: number;
 }
 
 /** Palavras acrescentadas num dia (estatísticas de escrita, 0.8.0). */
@@ -63,10 +65,20 @@ export interface TrashItem {
   payload: BookNode[] | Card | TimelineEvent;
 }
 
+/** Origem de uma versão guardada no histórico do livro. */
+export type VersionKind = 'automatica' | 'manual';
+
 export interface VersionSnapshot {
   id: string;
   label: string;
   createdAt: string;
+  /**
+   * Automática (criada pelo histórico ao pausar a escrita) ou manual
+   * (guardada pela pessoa). Ausente em backups antigos = manual.
+   */
+  kind?: VersionKind;
+  /** Resumo do que mudou desde a versão anterior (ex.: "+120 palavras em Cena 3"). */
+  summary?: string;
   /** Cópia do projeto sem a lista de versões. */
   data: Omit<Project, 'versions'>;
 }
@@ -111,12 +123,19 @@ export interface AppState {
   version: 1;
   theme: Theme;
   projects: Project[];
+  /** Tutorial de primeiro acesso já visto/dispensado neste aparelho. */
+  tutorialSeen?: boolean;
 }
 
 export const BOOK_FONTS = ['Georgia', 'Garamond', 'Times New Roman', 'Arial', 'Verdana'];
 
 export function uid(): string {
-  return Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  // Id também é nome de arquivo no Drive: colisão entre aparelhos
+  // sobrescreveria outro livro. UUID quando disponível.
+  const c = globalThis.crypto;
+  if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+  return Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
+    + Math.random().toString(36).slice(2, 10);
 }
 
 export function nowIso(): string {
@@ -150,5 +169,5 @@ export function createProject(title: string, author = ''): Project {
 }
 
 export function emptyState(): AppState {
-  return { version: 1, theme: 'dark', projects: [] };
+  return { version: 1, theme: 'dark', projects: [], tutorialSeen: false };
 }

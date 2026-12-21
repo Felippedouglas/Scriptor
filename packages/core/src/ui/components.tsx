@@ -12,13 +12,18 @@ export function Cover({ project }: { project: Project }) {
   const seed = [...(project.id + project.title)].reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
   const background = COVER_COLORS[seed % COVER_COLORS.length];
   return (
-    <div className="cover" aria-hidden="true" style={project.coverDataUrl ? undefined : { background }}>
+    <div
+      className={`cover${project.coverDataUrl ? '' : ' cover-generated'}`}
+      aria-hidden="true"
+      style={project.coverDataUrl ? undefined : { background }}
+    >
       {project.coverDataUrl ? (
         <img src={project.coverDataUrl} alt="" />
       ) : (
         <>
+          <span className="cover-rule" />
           <div className="cover-title">{project.title}</div>
-          <div className="ring" />
+          {project.author.trim() && <div className="cover-author">{project.author}</div>}
         </>
       )}
     </div>

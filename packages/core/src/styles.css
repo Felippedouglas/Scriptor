@@ -80,15 +80,36 @@ h1, h2, h3 { margin: 0; font-weight: 700; letter-spacing: -.01em; }
   aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden; position: relative;
   background: linear-gradient(165deg, #242c37, #0d1015); border: 1px solid var(--border);
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 18px;
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-sm); container-type: inline-size;
 }
 .book-card:hover .cover { transform: translateY(-3px); box-shadow: var(--shadow); border-color: var(--accent); }
 .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.cover .ring { width: 44%; aspect-ratio: 1; border: 2px solid #e8e6df; border-top-color: var(--accent); border-radius: 50%; box-shadow: 0 0 24px rgba(232,230,223,.30); }
+/* Capa gerada (sem imagem): fundo escuro da paleta, moldura fina,
+   filete dourado, título e autor — sem círculo/anel. */
+.cover-generated { justify-content: flex-start; padding: 16% 13% 13%; gap: 0; }
+.cover-generated::before {
+  content: ''; position: absolute; inset: 5.5%;
+  border: 1px solid rgba(217, 164, 65, .5); pointer-events: none;
+}
+.cover .cover-rule {
+  flex: none; width: 34px; height: 3px; border-radius: 999px;
+  background: #d9a441; margin-bottom: 12%;
+}
 .cover .cover-title {
-  color: #e8e6df; font-family: Georgia, serif; font-weight: 700; text-align: center;
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
-  overflow-wrap: anywhere; font-size: 16px; line-height: 1.35;
+  color: #ece7db; font-family: Georgia, serif; font-weight: 700; text-align: center;
+  display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden;
+  overflow-wrap: anywhere; font-size: clamp(15px, 11.5cqw, 27px); line-height: 1.32;
+}
+.cover .cover-author {
+  margin-top: auto; padding-top: 14%; position: relative;
+  color: #ece7db; font-family: Georgia, serif; text-align: center;
+  font-size: clamp(10px, 6cqw, 14.5px); letter-spacing: .14em; text-transform: uppercase;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  overflow-wrap: anywhere; line-height: 1.4;
+}
+.cover .cover-author::before {
+  content: ''; position: absolute; top: 0; left: 50%; transform: translateX(-50%);
+  width: 22px; height: 2px; border-radius: 999px; background: #d9a441;
 }
 .book-meta { display: flex; align-items: flex-start; gap: 6px; margin-top: 12px; min-width: 0; }
 .book-name {
@@ -153,7 +174,7 @@ h1, h2, h3 { margin: 0; font-weight: 700; letter-spacing: -.01em; }
 .topbar .mini-cover-gen { width: 28px; height: 42px; border-radius: 4px; flex: none;
   background: linear-gradient(165deg, #242c37, #0d1015); border: 1px solid var(--border);
   display: flex; align-items: center; justify-content: center; box-shadow: var(--shadow-sm); }
-.topbar .mini-cover-gen span { width: 15px; height: 15px; border: 1.5px solid #e8e6df; border-top-color: var(--accent); border-radius: 50%; }
+.topbar .mini-cover-gen span { width: 12px; height: 2px; border-radius: 999px; background: #d9a441; }
 .topbar-title { flex: 1; min-width: 0; }
 .topbar-title .name { font-weight: 700; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .topbar-title .status { color: var(--muted); font-size: 12px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -286,7 +307,7 @@ h1, h2, h3 { margin: 0; font-weight: 700; letter-spacing: -.01em; }
   * { transition: none !important; }
 }
 
-/* ===== Padrão exato do Scriptor (referência Muse) ===== */
+/* ===== Padrão visual do Scriptor ===== */
 .eyebrow { font-size: 14px; font-weight: 700; letter-spacing: .25em; color: var(--accent); }
 .btn {
   min-height: 40px; padding: 8px 15px; font-size: 14.4px; font-weight: 600;
@@ -330,13 +351,11 @@ input:focus, select:focus, textarea:focus {
 .library-top { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
 .library-heading { flex: 1; min-width: 240px; }
 .library-title { font-size: 30px; margin-top: 6px; }
-.library-desc { font-size: 14px; color: var(--dim); max-width: 640px; margin: 8px 0 0; }
 .library-actions { display: flex; gap: 10px; align-items: center; }
 .book-grid { grid-template-columns: repeat(2, 1fr); column-gap: 16px; row-gap: 36px; margin-top: 28px; }
 .book-card .cover { border-radius: 4px; }
-.cover { color: #f2ede1; }
+.cover { color: #ece7db; }
 .cover img { object-fit: contain; background: var(--surface-2); }
-.cover-ring { border-color: rgba(255,255,255,.85); box-shadow: 0 0 24px rgba(255,255,255,.25); }
 .book-name { font-weight: 700; }
 .book-meta { font-size: 12px; }
 .empty-box {
@@ -1179,6 +1198,12 @@ img { max-width: 100%; }
 }
 .settings-account:hover { background: var(--surface-2); }
 .settings-account .row-main { flex: 1; min-width: 0; }
+.settings-account .row-title { overflow-wrap: anywhere; }
+.settings-account .row-desc { color: var(--dim); font-size: 13.5px; margin-top: 2px; overflow-wrap: anywhere; }
+/* E-mail longo encurta com reticências em vez de sobrepor o Sair;
+   a última sincronização fica na linha de baixo. */
+.account-email { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.account-sync { display: block; }
 .btn.danger-ghost {
   color: var(--danger); border-color: transparent; background: transparent; flex: none;
 }
@@ -1272,5 +1297,148 @@ img { max-width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
   .settings-detail-card, .tab-enter { animation: none !important; }
-  .settings-tile { transition: none; }
+  .settings-tile, .tutorial-dots span { transition: none; }
+}
+
+/* Tutorial de primeiro acesso */
+.tutorial { max-width: 440px; text-align: left; }
+.tutorial-icon {
+  width: 60px; height: 60px; border-radius: 18px; display: flex;
+  align-items: center; justify-content: center; margin-bottom: 14px;
+  background: var(--accent-soft); color: var(--accent);
+}
+.tutorial h2 { margin: 2px 0 8px; font-size: 22px; overflow-wrap: anywhere; }
+.tutorial-body { color: var(--dim); line-height: 1.65; margin: 0; min-height: 78px; }
+.tutorial-dots { display: flex; gap: 6px; margin: 18px 0 14px; }
+.tutorial-dots span {
+  width: 8px; height: 8px; border-radius: 999px; background: var(--border);
+  transition: width .18s ease, background-color .18s ease;
+}
+.tutorial-dots span.active { width: 22px; background: var(--accent); }
+.tutorial-remember {
+  display: flex; align-items: center; gap: 9px; cursor: pointer;
+  color: var(--dim); font-size: 14px; min-height: 40px;
+}
+.tutorial-remember input { width: 19px; height: 19px; accent-color: var(--accent); flex: none; }
+.tutorial-actions { margin-top: 10px; align-items: center; }
+
+/* ===== Auditoria rumo à 1.0.0: correções de layout ===== */
+/* Tablet (760–899px): a barra inferior continua, para Fichas e
+   Ferramentas nunca ficarem sem caminho de volta ao editor. */
+@media (min-width: 760px) and (max-width: 899px) {
+  .bottom-nav { display: flex; }
+}
+/* Barra de formatação: no celular estreito rola sem cortar o ⋯;
+   no PC quebra em duas linhas em vez de rolar escondida. */
+@media (max-width: 759px) {
+  .format-strip { overflow-x: auto; scrollbar-width: none; }
+  .format-strip::-webkit-scrollbar { display: none; }
+}
+@media (min-width: 900px) {
+  .format-strip { flex-wrap: wrap; overflow-x: visible; }
+}
+/* Data do livro encurta com reticências dentro do cartão. */
+.book-date { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+/* Alvos de toque de 40px também no segmentado, chips e navegação. */
+.segmented button { min-height: 40px; }
+.linked-chip { min-height: 40px; max-width: 100%; overflow-wrap: anywhere; }
+.topbar-nav-btn { min-height: 40px; }
+/* Ferramentas no painel lateral respondem à largura do painel. */
+.tools-panel .analysis-grid { grid-template-columns: minmax(0, 1fr); }
+.tools-panel .analysis-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.tools-panel .stat-grid { grid-template-columns: repeat(2, 1fr); }
+/* Busca: texto não passa sob o botão de limpar. */
+.search-row input { padding-right: 48px; }
+/* Folha: rótulo longo quebra e detalhe não espreme. */
+.sheet-item-label { overflow-wrap: anywhere; }
+.sheet-item-detail { flex: none; }
+/* Checkbox não herda altura/padding de campo de texto. */
+input[type='checkbox'] { min-height: 0; padding: 0; }
+
+/* ===== Configurações: tela aproveitada no PC, respiro nos cartões =====
+   Página larga (até ~1400px), grade confortável e painel Detalhes
+   reservado à direita em altura total: ele só aparece com hover/foco
+   (.visible, controlado pelo App) e some sem salto de layout, pois a
+   coluna fica reservada. No celular tudo empilha e o painel não existe. */
+.settings-page {
+  max-width: 1400px; width: 100%;
+  padding-left: calc(clamp(16px, 3vw, 40px) + var(--safe-left));
+  padding-right: calc(clamp(16px, 3vw, 40px) + var(--safe-right));
+  padding-bottom: calc(72px + var(--safe-bottom));
+}
+.settings-page .back-row { margin-bottom: 20px; }
+.settings-layout { gap: 24px; align-items: stretch; }
+.settings-main { gap: 24px; }
+.settings-grid { gap: 24px; align-items: start; }
+.settings-main .settings-group {
+  border-radius: 24px; padding: 14px 22px 20px;
+}
+.settings-group .group-label { margin: 10px 4px 12px; }
+.settings-group .list-row { padding: 16px 12px; }
+.settings-row { gap: 16px; }
+.settings-row .row-desc { line-height: 1.5; margin-top: 4px; }
+
+/* Atualizações: linha larga, descrição em até duas linhas e botão
+   sempre à direita, ao lado do texto (nunca embaixo nem quebrado). */
+.settings-update-row {
+  display: flex; align-items: center; flex-wrap: nowrap; gap: 16px;
+}
+.settings-update-row .row-main { flex: 1 1 auto; min-width: 0; }
+.settings-update-row .row-desc {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden; overflow-wrap: normal;
+}
+.settings-update-row .btn {
+  flex: none; margin-left: auto; white-space: nowrap;
+}
+
+@media (min-width: 900px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr) 360px; gap: 28px; }
+  .settings-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .settings-detail {
+    display: block; position: sticky; top: 24px; align-self: start;
+    height: calc(100dvh - var(--safe-top) - 72px); min-height: 320px;
+    opacity: 0; visibility: hidden; pointer-events: none;
+    transform: translateX(10px);
+    transition: opacity .22s ease, transform .22s ease, visibility 0s linear .22s;
+  }
+  .settings-detail.visible {
+    opacity: 1; visibility: visible; pointer-events: auto;
+    transform: none;
+    transition: opacity .22s ease, transform .22s ease;
+  }
+  .settings-detail-card {
+    height: 100%; overflow-y: auto; overscroll-behavior: contain;
+    padding: 28px 28px 30px; animation: none;
+  }
+  .settings-detail-card h2 { font-size: 22px; margin-bottom: 12px; }
+  .settings-detail-card p { font-size: 15.5px; line-height: 1.7; }
+}
+@media (min-width: 1280px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr) 400px; gap: 32px; }
+  .settings-main, .settings-grid { gap: 28px; }
+  .settings-main .settings-group { padding: 16px 26px 22px; }
+}
+
+/* Celular/tablet estreito: empilhado, sem painel, botão ao lado. */
+@media (max-width: 899px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); }
+  .settings-detail { display: none; }
+}
+@media (max-width: 560px) {
+  .settings-page {
+    padding-left: calc(14px + var(--safe-left));
+    padding-right: calc(14px + var(--safe-right));
+  }
+  .settings-main, .settings-grid, .settings-layout { gap: 16px; }
+  .settings-main .settings-group { padding: 10px 14px 14px; }
+  .settings-group .list-row { padding: 13px 6px; }
+  .settings-update-row { gap: 10px; }
+  .settings-update-row .row-desc { -webkit-line-clamp: 3; }
+  .settings-update-row .btn {
+    min-width: 0; padding: 8px 13px; font-size: 13.5px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-detail, .tab-enter { transition: none; transform: none; animation: none; }
 }

@@ -1,5 +1,6 @@
 import type { Project, ReviewMark } from './types';
 import { nowIso, uid } from './types';
+import { orderedNodes } from './text';
 
 /**
  * Marcações de revisão: trechos que a pessoa seleciona para rever depois.
@@ -77,15 +78,23 @@ export function findReviewRange(plainText: string, mark: ReviewMark): [number, n
 
 /** Remove destaques <mark> de revisão de um HTML, mantendo o texto. */
 export function stripReviewMarks(html: string): string {
-  return html
-    .replace(/<mark\b[^>]*class="[^"]*review-mark[^"]*"[^>]*>/gi, '')
-    .replace(/<\/mark>/gi, '');
+  // Remove só os destaques de revisão (abertura e fechamento em
+  // pares); um <mark> colado de fora fica intacto e fechado.
+  let open = 0;
+  return html.replace(/<mark\b[^>]*>|<\/mark>/gi, (tag) => {
+    if (tag.startsWith('</')) {
+      if (open > 0) { open--; return ''; }
+      return tag;
+    }
+    if (/class="[^"]*review-mark[^"]*"/.test(tag)) { open++; return ''; }
+    return tag;
+  });
 }
 
 /** Marcações pendentes (não resolvidas), na ordem de leitura do livro. */
 export function pendingReviewMarks(project: Project): ReviewMark[] {
   const sceneOrder = new Map<string, number>();
-  project.nodes.forEach((n, i) => sceneOrder.set(n.id, i));
+  orderedNodes(project.nodes).forEach((n, i) => sceneOrder.set(n.id, i));
   return (project.reviewMarks ?? [])
     .filter((m) => !m.resolvedAt)
     .sort((a, b) => {

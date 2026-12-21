@@ -3,6 +3,20 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf
 import type { BookNode, Project } from './types';
 import { decodeEntities, escapeHtml, orderedNodes } from './text';
 
+/** Texto seguro para a fonte padrão do PDF (WinAnsi): símbolos
+ *  comuns são mapeados e o restante (emoji, CJK…) é removido em
+ *  vez de derrubar a exportação inteira. */
+export function pdfSafeText(s: string): string {
+  const map: Record<string, string> = {
+    '→': '->', '←': '<-', '≤': '<=', '≥': '>=', '×': 'x', '✓': 'v',
+  };
+  return [...s].map((ch) => {
+    if (map[ch]) return map[ch];
+    const code = ch.codePointAt(0) ?? 0;
+    return code <= 0xff || '—–‘’“”•…€™'.includes(ch) ? ch : '';
+  }).join('');
+}
+
 /**
  * Exportação completa do livro, gerada no aparelho (sem servidor):
  * PDF, EPUB, DOCX e HTML, além de TXT/Markdown/JSON (text.ts/backup.ts).
@@ -49,6 +63,12 @@ function parseRuns(html: string): Run[] {
 
 /** HTML da cena → blocos (parágrafo/citação/separador), sem depender de DOM. */
 export function parseBlocks(html: string): Block[] {
+  // Conteúdo colado (Word/web) chega com div/li: vira parágrafo em
+  // vez de sumir da exportação.
+  html = html
+    .replace(/<\/?(ul|ol|table|tbody|thead|tr)\b[^>]*>/gi, '')
+    .replace(/<(div|li|td)\b[^>]*>/gi, '<p>')
+    .replace(/<\/(div|li|td)>/gi, '</p>');
   const blocks: Block[] = [];
   const blockRe = /<(p|blockquote|h[1-6])\b([^>]*)>([\s\S]*?)<\/\1>|<hr\s*\/?>/gi;
   let m: RegExpExecArray | null;
@@ -116,15 +136,37 @@ function blockToHtml(block: Block): string {
   return `<${tag}${cls}>${runsToHtml(block.runs)}</${tag}>`;
 }
 
+/** Quebra o título da capa gerada em linhas curtas (sem cortar palavras). */
+function coverTitleLines(title: string, maxChars = 18): string[] {
+  const words = title.trim().split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  for (const word of words) {
+    const last = lines[lines.length - 1];
+    if (last && last.length + 1 + word.length <= maxChars) lines[lines.length - 1] = `${last} ${word}`;
+    else lines.push(word);
+  }
+  return (lines.length ? lines : ['']).slice(0, 5);
+}
+
 function generatedCoverSvg(project: Project): string {
   const bg = generatedCoverColor(project);
-  const title = escapeHtml(project.title);
-  const author = escapeHtml(project.author);
+  const author = escapeHtml(project.author.trim());
+  const lines = coverTitleLines(project.title);
+  const fontSize = lines.length > 3 ? 46 : 58;
+  const lineHeight = fontSize * 1.3;
+  const firstY = 470 - ((lines.length - 1) * lineHeight) / 2;
+  const title = lines.map((line, i) =>
+    `<text x="400" y="${Math.round(firstY + i * lineHeight)}" text-anchor="middle" fill="#ece7db" font-family="Georgia, serif" font-size="${fontSize}" font-weight="bold">${escapeHtml(line)}</text>`,
+  ).join('');
   return `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1200" viewBox="0 0 800 1200">`
     + `<rect width="800" height="1200" fill="${bg}"/>`
-    + `<circle cx="400" cy="560" r="170" fill="none" stroke="#f2ede1" stroke-width="3" opacity="0.85"/>`
-    + `<text x="400" y="300" text-anchor="middle" fill="#f2ede1" font-family="Georgia, serif" font-size="54" font-weight="bold">${title}</text>`
-    + (author ? `<text x="400" y="1020" text-anchor="middle" fill="#f2ede1" font-family="Georgia, serif" font-size="34">${author}</text>` : '')
+    + `<rect x="44" y="44" width="712" height="1112" fill="none" stroke="#d9a441" stroke-width="2" opacity="0.55"/>`
+    + `<rect x="352" y="300" width="96" height="4" fill="#d9a441"/>`
+    + title
+    + (author
+      ? `<rect x="370" y="1004" width="60" height="3" fill="#d9a441"/>`
+        + `<text x="400" y="1064" text-anchor="middle" fill="#ece7db" font-family="Georgia, serif" font-size="34" letter-spacing="2">${author}</text>`
+      : '')
     + `</svg>`;
 }
 
@@ -430,7 +472,7 @@ export async function exportPdf(project: Project): Promise<Blob> {
     y = PAGE_H - MARGIN_TOP;
     pageNumber++;
     const label = String(pageNumber);
-    page.drawText(label, {
+    page.drawText(pdfSafeText(label), {
       x: PAGE_W / 2 - fonts.regular.widthOfTextAtSize(label, 9) / 2,
       y: 36, size: 9, font: fonts.regular, color: rgb(0.35, 0.35, 0.35),
     });
@@ -441,7 +483,7 @@ export async function exportPdf(project: Project): Promise<Blob> {
     const lines = wrapRuns([{ text, bold: false, italic: false }], { ...fonts, regular: font }, fontSize, textWidth);
     for (const line of lines) {
       const lineText = line.map((s) => s.text).join('');
-      page.drawText(lineText, {
+      page.drawText(pdfSafeText(lineText), {
         x: PAGE_W / 2 - font.widthOfTextAtSize(lineText, fontSize) / 2,
         y: y - fontSize, size: fontSize, font,
       });
@@ -471,22 +513,31 @@ export async function exportPdf(project: Project): Promise<Blob> {
     const hex = generatedCoverColor(project);
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
     page.drawRectangle({ x: 0, y: 0, width: PAGE_W, height: PAGE_H, color: rgb(r, g, b) });
-    page.drawCircle({
-      x: PAGE_W / 2, y: PAGE_H / 2, size: 86,
-      borderColor: rgb(0.95, 0.93, 0.88), borderWidth: 1.4, opacity: 0.9,
+    // Mesma capa gerada da tela/SVG: moldura fina e filete dourado, sem anel.
+    page.drawRectangle({
+      x: 24, y: 24, width: PAGE_W - 48, height: PAGE_H - 48,
+      borderColor: rgb(0.85, 0.64, 0.25), borderWidth: 1, opacity: 0.55,
     });
-    y = PAGE_H - 170;
+    page.drawRectangle({
+      x: PAGE_W / 2 - 26, y: PAGE_H - 138, width: 52, height: 2.2,
+      color: rgb(0.85, 0.64, 0.25),
+    });
+    y = PAGE_H - 180;
     const titleLines = wrapRuns([{ text: project.title, bold: true, italic: false }], fonts, 26, textWidth);
     for (const line of titleLines) {
       const lineText = line.map((s) => s.text).join('');
-      page.drawText(lineText, {
+      page.drawText(pdfSafeText(lineText), {
         x: PAGE_W / 2 - fonts.bold.widthOfTextAtSize(lineText, 26) / 2,
         y, size: 26, font: fonts.bold, color: rgb(0.95, 0.93, 0.88),
       });
       y -= 34;
     }
     if (project.author) {
-      page.drawText(project.author, {
+      page.drawRectangle({
+        x: PAGE_W / 2 - 16, y: 118, width: 32, height: 1.6,
+        color: rgb(0.85, 0.64, 0.25),
+      });
+      page.drawText(pdfSafeText(project.author), {
         x: PAGE_W / 2 - fonts.regular.widthOfTextAtSize(project.author, 14) / 2,
         y: 90, size: 14, font: fonts.regular, color: rgb(0.95, 0.93, 0.88),
       });
@@ -524,7 +575,7 @@ export async function exportPdf(project: Project): Promise<Blob> {
           if (block.align === 'right') x = PAGE_W - MARGIN_X - lineWidth;
           for (const segment of line) {
             const font = pickFont(fonts, segment.run);
-            page.drawText(segment.text, { x, y: y - size, size, font });
+            page.drawText(pdfSafeText(segment.text), { x, y: y - size, size, font });
             x += font.widthOfTextAtSize(segment.text, size);
           }
           y -= lineHeight;
