@@ -386,7 +386,6 @@ input:focus, select:focus, textarea:focus {
 .tree-row { padding: 6px 8px; }
 .tree-type-icon { display: inline-flex; color: var(--dim); flex: none; }
 .tree-type-icon.part { color: var(--accent); }
-.tree-words { flex: none; }
 .status-dot.rascunho { background: #d9a441; }
 .status-dot.revisao { background: #6ea8d8; }
 .status-dot.final { background: var(--ok); }
@@ -1059,4 +1058,22 @@ img { max-width: 100%; }
 .tree-row { align-items: center; }
 @media (prefers-reduced-motion: reduce) {
   .editor mark.review-mark.flash, .selection-bar, .tab-enter { animation: none !important; }
+}
+
+/* ===== 0.7.1: contagem enxuta, editor e configurações no celular ===== */
+/* Barra do editor no celular em uma linha só: o ⋯ fica ao lado das
+   demais ações, nunca sozinho na linha de baixo. */
+@media (max-width: 759px) {
+  .format-strip { flex-wrap: nowrap; overflow: hidden; }
+}
+/* Configurações: título/descrição nunca quebram palavra por palavra
+   nem são cortados; em telas estreitas o botão desce para baixo do
+   texto, alinhado com ele. Interruptores continuam na mesma linha. */
+.settings-row .row-title, .settings-row .row-desc {
+  overflow-wrap: normal; word-break: normal;
+  display: block; -webkit-line-clamp: unset; overflow: visible;
+}
+@media (max-width: 560px) {
+  .settings-row:has(> .btn) .row-main { flex: 1 1 calc(100% - 54px); }
+  .settings-row > .btn { margin-left: 54px; }
 }

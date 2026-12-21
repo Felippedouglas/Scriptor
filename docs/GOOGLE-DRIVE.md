@@ -146,8 +146,8 @@ Ainda em **Credenciais → Criar credenciais → ID do cliente OAuth**:
     SHA-1 da variante `debug`.
   - **Release das releases do GitHub**: o APK publicado é assinado com
     a chave de debug gerada na automação. Para obter o SHA-1 dela,
-    baixe o `Scriptor-0.7.0-android.apk` da release e rode
-    `keytool -printcert -jarfile Scriptor-0.7.0-android.apk` (requer Java
+    baixe o `Scriptor-0.7.1-android.apk` da release e rode
+    `keytool -printcert -jarfile Scriptor-0.7.1-android.apk` (requer Java
     instalado), ou abra o APK no Android Studio. Atenção: se a chave
     de debug da automação mudar, o SHA-1 muda e precisa ser
     registrado de novo. Para distribuição séria, o ideal é assinar as

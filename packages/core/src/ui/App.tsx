@@ -14,7 +14,7 @@ import { BOOK_FONTS, createProject, nowIso, uid } from '../types';
 import { LocalStorageAdapter, type StorageAdapter } from '../storage';
 import { parseBackup, prepareImportedProject, serializeBackup } from '../backup';
 import {
-  countOccurrences, countWords, descendantsOf, exportMarkdown, exportTxt, formatDateTime,
+  countOccurrences, descendantsOf, exportMarkdown, exportTxt, formatDateTime,
   orderedNodes, projectFromManuscript, projectWordCount, replaceInProject, slugify,
 } from '../text';
 import { ConfirmModal, Cover, Modal, Sheet, Toast, downloadFile, fileToCoverDataUrl } from './components';
@@ -1699,7 +1699,6 @@ function Workspace(props: WorkspaceProps) {
             }}>
             {node.title}
           </button>
-          {node.type === 'scene' && <span className="muted small tree-words">{countWords(node.content)} pal.</span>}
           {node.type === 'scene' && <span className={`status-dot ${node.status}`} title={STATUS_LABELS[node.status]} />}
           <span className="row-actions">
             <button className="mini-btn" aria-label={`Opções de ${node.title}`} onClick={() => nodeMenu(node)}><MoreHorizontal size={20} strokeWidth={1.9} aria-hidden="true" /></button>
@@ -1869,7 +1868,6 @@ function Workspace(props: WorkspaceProps) {
           <Highlighter size={17} strokeWidth={2} aria-hidden="true" />
           {pendingMarks.length > 0 && <span className="review-count">{pendingMarks.length}</span>}
         </button>
-        <span className="muted small">{scene ? `${countWords(scene.content)} palavras` : ''}</span>
         <button className="fmt-btn pc-only" aria-label="Modo foco" data-tooltip="Modo foco" onClick={() => props.setFocusMode(true)}><Focus size={17} strokeWidth={2} aria-hidden="true" /></button>
         <button className="fmt-btn mobile-only" aria-label="Opções do editor" data-tooltip="Opções" onClick={editorOptions}><MoreHorizontal size={19} strokeWidth={2} aria-hidden="true" /></button>
       </div>
@@ -2266,7 +2264,7 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
         <select value={p.settings.indent} onChange={(e) => update((proj) => ({ ...proj, settings: { ...proj.settings, indent: e.target.value as IndentSize } }))}>
           {(Object.keys(INDENT_LABELS) as IndentSize[]).map((k) => <option key={k} value={k}>{INDENT_LABELS[k]}</option>)}
         </select>
-        <p className="muted small">{projectWordCount(p)} palavras · {p.nodes.filter((n) => n.type === 'chapter').length} capítulo(s) · {p.nodes.filter((n) => n.type === 'scene').length} cena(s)</p>
+        <p className="muted small">{p.nodes.filter((n) => n.type === 'chapter').length} capítulo(s) · {p.nodes.filter((n) => n.type === 'scene').length} cena(s)</p>
       </div>
     );
   }
