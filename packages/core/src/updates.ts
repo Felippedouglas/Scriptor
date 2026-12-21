@@ -8,7 +8,7 @@
  */
 
 /** Versão instalada. Manter igual à dos package.json a cada release. */
-export const APP_VERSION = '0.8.1';
+export const APP_VERSION = '0.8.2';
 
 export const RELEASES_URL = 'https://github.com/Felippedouglas/Scriptor/releases';
 const LATEST_RELEASE_API =

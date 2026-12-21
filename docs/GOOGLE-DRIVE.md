@@ -8,10 +8,14 @@ importação com o Google Drive de cada usuário (módulo
   lista os livros da pasta **Scriptor** do Drive e importa o escolhido
   ou todos, sem sobrescrever livro existente sem perguntar.
 - **Biblioteca → ícone de usuário (Configurações) → Conta e Google
-  Drive**: conta conectada (foto, nome, e-mail e última sincronização
-  em forma curta), **Sincronizar agora**, **Baixar todos os livros**
-  (só baixa, sem enviar), **Enviar todos os livros** (só envia, sem
-  baixar), **Importar do Google Drive** e, no fim da seção, **Sair**.
+  Drive**: conta conectada (foto, nome, e-mail, última sincronização
+  em forma curta e **Sair** no cabeçalho), **Sincronizar agora** como
+  ação principal e, agrupadas, **Baixar todos** (só baixa, sem
+  enviar), **Enviar todos** (só envia, sem baixar) e **Escolher do
+  Drive** (importação seletiva). Os interruptores de sincronização
+  automática e de salvar backup ao sincronizar ficam no mesmo cartão.
+  No computador, passar o mouse sobre uma opção mostra a explicação
+  detalhada no painel à direita.
   Com conta conectada não há botão Conectar: ele só aparece quando
   nenhuma conta está conectada, e Sincronizar/Baixar/Enviar renovam a
   sessão se o token tiver vencido.
@@ -155,8 +159,8 @@ Ainda em **Credenciais → Criar credenciais → ID do cliente OAuth**:
     SHA-1 da variante `debug`.
   - **Release das releases do GitHub**: o APK publicado é assinado com
     a chave de debug gerada na automação. Para obter o SHA-1 dela,
-    baixe o `Scriptor-0.8.1-android.apk` da release e rode
-    `keytool -printcert -jarfile Scriptor-0.8.1-android.apk` (requer Java
+    baixe o `Scriptor-0.8.2-android.apk` da release e rode
+    `keytool -printcert -jarfile Scriptor-0.8.2-android.apk` (requer Java
     instalado), ou abra o APK no Android Studio. Atenção: se a chave
     de debug da automação mudar, o SHA-1 muda e precisa ser
     registrado de novo. Para distribuição séria, o ideal é assinar as

@@ -79,7 +79,9 @@ describe('0.8.1 — seção Conta e Google Drive', () => {
   it('sem botão Conectar com conta conectada/lembrada e sem texto de conta lembrada', () => {
     expect(app).not.toContain('Conta lembrada neste aparelho');
     expect(app).not.toContain('Última sincronização');
-    expect(app).toContain('driveConnected || drivePrefs.connected\n              ? null');
+    // 0.8.2: conta conectada mostra Sair no cabeçalho, nunca Conectar.
+    expect(app).toContain('const connected = driveConnected || drivePrefs.connected;');
+    expect(app).toContain('? (\n                      <button className="btn danger-ghost"');
   });
 
   it('botões Baixar/Enviar todos e Sair vermelho no fim da seção', () => {
@@ -87,12 +89,13 @@ describe('0.8.1 — seção Conta e Google Drive', () => {
     expect(app).toContain("'Enviar todos os livros'");
     expect(app).toContain("transferDrive('download')");
     expect(app).toContain("transferDrive('upload')");
-    expect(app).toContain('className="btn danger"');
+    expect(app).toContain('className="btn danger-ghost"');
     expect(app).toContain('title="Sair do Google Drive"');
-    // Sair depois de Importar, fechando a seção.
+    // 0.8.2: Sair no cabeçalho da conta; ações agrupadas abaixo.
     const section = app.slice(app.indexOf('aria-label="Conta e Google Drive"'),
-      app.indexOf('aria-label="Sincronização"'));
-    expect(section.indexOf("'Importar do Google Drive'")).toBeLessThan(section.indexOf("'Sair'"));
+      app.indexOf('aria-label="Biblioteca"'));
+    expect(section.indexOf('danger-ghost')).toBeLessThan(section.indexOf('settings-sync-main'));
+    expect(section).toContain('Escolher do Drive');
   });
 
   it('aviso ao concluir com horário nas duas direções', () => {

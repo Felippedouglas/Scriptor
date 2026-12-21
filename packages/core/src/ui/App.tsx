@@ -104,6 +104,9 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   const [toast, setToast] = useState('');
   const [savedAt, setSavedAt] = useState('');
   const [focusMode, setFocusMode] = useState(false);
+  /* Configurações (0.8.2): opção sob o mouse/foco alimenta o painel
+     de detalhes à direita no PC. */
+  const [settingsDetail, setSettingsDetail] = useState<{ title: string; body: string } | null>(null);
   const saveTimer = useRef<number | undefined>(undefined);
   const toastTimer = useRef<number | undefined>(undefined);
 
@@ -886,8 +889,16 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   /* ---------------- Configurações e conta ---------------- */
 
   const renderSettings = () => {
-    const row = (icon: ReactNode, title: string, desc: string, action: ReactNode) => (
-      <div className="list-row settings-row">
+    /* 0.8.2 — Configurações em grade moderna: cartões por categoria
+       à esquerda e, no PC, painel de detalhes à direita que acompanha
+       a opção sob o mouse ou com foco. No celular os cartões empilham
+       e a descrição curta de cada opção continua visível na linha. */
+    const detail = (title: string, body: string) => ({
+      onMouseEnter: () => setSettingsDetail({ title, body }),
+      onFocus: () => setSettingsDetail({ title, body }),
+    });
+    const row = (icon: ReactNode, title: string, desc: string, action: ReactNode, detailBody: string) => (
+      <div className="list-row settings-row" {...detail(title, detailBody)}>
         <span className="index-icon" aria-hidden="true">{icon}</span>
         <div className="row-main">
           <div className="row-title">{title}</div>
@@ -902,6 +913,11 @@ export function App({ storage }: { storage?: StorageAdapter }) {
         <span aria-hidden="true" />
       </label>
     );
+    const connected = driveConnected || drivePrefs.connected;
+    const shownDetail = settingsDetail ?? {
+      title: 'Configurações',
+      body: 'Passe o mouse sobre uma opção para ver aqui o que ela faz, quando usar e o que acontece com os livros. Nada muda só de passar o mouse: a alteração acontece no botão ou no interruptor da própria opção.',
+    };
     return (
       <div className="page settings-page" key="settings">
         <div className="back-row">
@@ -912,103 +928,165 @@ export function App({ storage }: { storage?: StorageAdapter }) {
           <h1 style={{ fontSize: 26 }}>Configurações</h1>
         </div>
 
-        <section className="settings-group" aria-label="Conta e Google Drive"><div className="group-label">Conta e Google Drive</div>
-        {row(<AccountAvatar picture={driveAccount?.picture} />,
-          driveAccount?.name ?? 'Google Drive',
-          !driveClientId
-            ? 'Sincronização indisponível nesta instalação. O backup local continua ativo.'
-            : driveConnected || drivePrefs.connected
-              ? [driveAccount?.email,
-                  drivePrefs.lastSyncAt ? formatLastSync(drivePrefs.lastSyncAt) : null,
-                ].filter(Boolean).join(' · ')
-              : 'Backup dos livros no Drive da própria conta. A sincronização acontece ao conectar e, depois, só quando solicitada.',
-          /* Com conta conectada/lembrada não há botão Conectar (0.8.1):
-             Sincronizar/Baixar/Enviar renovam a sessão se precisar, e
-             sair fica no fim da seção. */
-          !driveClientId
-            ? <button className="btn" disabled>Conectar</button>
-            : driveConnected || drivePrefs.connected
-              ? null
-              : <button className="btn primary" disabled={driveSyncingUi}
-                  onClick={() => void syncDrive({ connect: true })}>
-                  {driveSyncingUi ? 'Conectando…' : 'Conectar'}</button>)}
-        {row(<RefreshCw size={19} strokeWidth={2} />, 'Sincronizar agora',
-          'Envia e recebe os livros do Google Drive neste momento.',
-          <button className="btn" disabled={!driveClientId || driveSyncingUi}
-            onClick={() => void syncDrive({ connect: true })}>
-            {driveActionUi === 'sync' ? 'Sincronizando…' : 'Sincronizar'}</button>)}
-        {row(<CloudDownload size={19} strokeWidth={2} />, 'Baixar todos os livros',
-          'Só baixa: traz os livros do Google Drive sem enviar os deste aparelho.',
-          <button className="btn" aria-label="Baixar todos os livros do Google Drive"
-            disabled={!driveClientId || driveSyncingUi}
-            onClick={() => void transferDrive('download')}>
-            {driveActionUi === 'download' ? 'Baixando…' : 'Baixar'}</button>)}
-        {row(<CloudUpload size={19} strokeWidth={2} />, 'Enviar todos os livros',
-          'Só envia: manda os livros deste aparelho sem baixar os do Google Drive.',
-          <button className="btn" aria-label="Enviar todos os livros para o Google Drive"
-            disabled={!driveClientId || driveSyncingUi}
-            onClick={() => void transferDrive('upload')}>
-            {driveActionUi === 'upload' ? 'Enviando…' : 'Enviar'}</button>)}
-        {row(<CloudDownload size={19} strokeWidth={2} />, 'Importar do Google Drive',
-          'Escolher livros salvos no Drive para trazer à biblioteca.',
-          <button className="btn" onClick={openDriveImport}>Importar</button>)}
-        {driveClientId && (driveConnected || drivePrefs.connected) && row(
-          <LogOut size={19} strokeWidth={2} />, 'Sair',
-          'Desconecta a conta do Google Drive neste aparelho. Os livros ficam neste aparelho e no Drive.',
-          <button className="btn danger" disabled={driveSyncingUi}
-            onClick={() => setOverlay(
-              <ConfirmModal title="Sair do Google Drive"
-                message="A conta será desconectada neste aparelho. Os livros continuam neste aparelho e no Google Drive; para sincronizar de novo, basta conectar outra vez."
-                confirmLabel="Sair" danger onClose={closeOverlay}
-                onConfirm={disconnectDrive} />,
-            )}>Sair</button>)}
-        </section>
-        <section className="settings-group" aria-label="Sincronização"><div className="group-label">Sincronização</div>
-        {row(<RefreshCw size={19} strokeWidth={2} />, 'Sincronização automática',
-          'Desligada: sincroniza ao conectar e só depois de forma manual. Ligada: também após salvar.',
-          toggle(drivePrefs.autoSync, (v) => setDrivePrefs((d) => ({ ...d, autoSync: v })), 'Sincronização automática'))}
-        {row(<Save size={19} strokeWidth={2} />, 'Salvar backup no Drive ao sincronizar',
-          'Envia os livros deste aparelho para o Google Drive durante a sincronização.',
-          toggle(drivePrefs.saveToDrive, (v) => setDrivePrefs((d) => ({ ...d, saveToDrive: v })), 'Salvar backup no Drive ao sincronizar'))}
+        <div className="settings-layout">
+          <div className="settings-main">
+            {/* Conta e Drive enxugado (0.8.2): cabeçalho da conta com
+                Sair, Sincronizar como ação principal e Baixar/Enviar/
+                Escolher como três ações compactas; os interruptores de
+                sincronização moram no mesmo cartão, sem seção própria. */}
+            <section className="settings-group settings-drive" aria-label="Conta e Google Drive" id="config-drive">
+              <div className="group-label">Conta e Google Drive</div>
+              <div className="settings-account"
+                {...detail(driveAccount?.name ?? 'Google Drive',
+                  'Cada usuário conecta a própria conta do Google. O Scriptor acessa apenas os arquivos de backup que ele mesmo cria na pasta Scriptor do Drive dessa conta — nunca os demais arquivos. Os livros continuam salvos neste aparelho mesmo sem conexão.')}>
+                <AccountAvatar picture={driveAccount?.picture} />
+                <div className="row-main">
+                  <div className="row-title">{driveAccount?.name ?? 'Google Drive'}</div>
+                  <div className="row-desc">
+                    {!driveClientId
+                      ? 'Sincronização indisponível nesta instalação. O backup local continua ativo.'
+                      : connected
+                        ? [driveAccount?.email,
+                            drivePrefs.lastSyncAt ? formatLastSync(drivePrefs.lastSyncAt) : null,
+                          ].filter(Boolean).join(' · ')
+                        : 'Backup dos livros no Drive da própria conta.'}
+                  </div>
+                </div>
+                {!driveClientId
+                  ? <button className="btn" disabled>Conectar</button>
+                  : connected
+                    ? (
+                      <button className="btn danger-ghost" disabled={driveSyncingUi}
+                        aria-label="Sair do Google Drive"
+                        onClick={() => setOverlay(
+                          <ConfirmModal title="Sair do Google Drive"
+                            message="A conta será desconectada neste aparelho. Os livros continuam neste aparelho e no Google Drive; para sincronizar de novo, basta conectar outra vez."
+                            confirmLabel="Sair" danger onClose={closeOverlay}
+                            onConfirm={disconnectDrive} />,
+                        )}>
+                        <LogOut size={16} strokeWidth={2} aria-hidden="true" /> Sair
+                      </button>
+                    )
+                    : (
+                      <button className="btn primary" disabled={driveSyncingUi}
+                        onClick={() => void syncDrive({ connect: true })}>
+                        {driveSyncingUi ? 'Conectando…' : 'Conectar'}
+                      </button>
+                    )}
+              </div>
 
-        </section>
-        <section className="settings-group" aria-label="Biblioteca"><div className="group-label">Biblioteca</div>
-        {row(<Upload size={19} strokeWidth={2} />, 'Importar manuscrito', 'Arquivo de texto ou Markdown.',
-          <button className="btn" onClick={() => pickFile('.txt,.md,.markdown,text/plain,text/markdown', importManuscriptFile)}>Importar</button>)}
-        {row(<History size={19} strokeWidth={2} />, 'Importar backup', 'Arquivo JSON de backup do Scriptor.',
-          <button className="btn" onClick={() => pickFile('.json,application/json', importBackupFile)}>Importar</button>)}
-        {row(<Trash2 size={19} strokeWidth={2} />, 'Lixeira',
-          `${state.projects.filter((x) => x.deletedAt).length} livro(s) excluído(s).`,
-          <button className="btn" onClick={() => setView({ kind: 'projectTrash' })}>Abrir</button>)}
+              <button className="btn primary settings-sync-main" disabled={!driveClientId || driveSyncingUi}
+                {...detail('Sincronizar agora',
+                  'Envia os livros deste aparelho e recebe os do Drive em uma única ação. Se um livro mudou dos dois lados desde a última sincronização, o Scriptor pergunta qual versão manter — nunca sobrescreve em silêncio. Livro excluído neste aparelho não volta pela sincronização.')}
+                onClick={() => void syncDrive({ connect: true })}>
+                <RefreshCw size={17} strokeWidth={2} aria-hidden="true" />
+                {driveActionUi === 'sync' ? 'Sincronizando…' : 'Sincronizar agora'}
+              </button>
 
-        </section>
-        <section className="settings-group" aria-label="Sobre"><div className="group-label">Sobre</div>
-        <div className="list-row settings-row">
-          <img className="settings-logo" src={LOGO_DATA_URL} alt="Logo do Scriptor" />
-          <div className="row-main">
-            <div className="row-title">Scriptor — Estúdio de Escrita</div>
-            <div className="row-desc">Versão {APP_VERSION}</div>
+              <div className="settings-drive-actions">
+                <button className="settings-tile" aria-label="Baixar todos os livros do Google Drive"
+                  disabled={!driveClientId || driveSyncingUi}
+                  {...detail('Baixar todos os livros',
+                    'Só baixa: traz todos os livros salvos no Drive sem enviar nada deste aparelho. Útil ao trocar de aparelho ou recuperar uma versão. Se a cópia deste aparelho estiver mais nova ou os dois lados tiverem mudado, pergunta antes de substituir.')}
+                  onClick={() => void transferDrive('download')}>
+                  <CloudDownload size={20} strokeWidth={2} aria-hidden="true" />
+                  <span>{driveActionUi === 'download' ? 'Baixando…' : 'Baixar todos'}</span>
+                  <small>Drive → aparelho</small>
+                </button>
+                <button className="settings-tile" aria-label="Enviar todos os livros para o Google Drive"
+                  disabled={!driveClientId || driveSyncingUi}
+                  {...detail('Enviar todos os livros',
+                    'Só envia: manda todos os livros deste aparelho para o Drive sem baixar nada. Útil como cópia de segurança antes de trocar de aparelho. Se o Drive tiver uma versão mais nova de algum livro, pergunta antes de substituir.')}
+                  onClick={() => void transferDrive('upload')}>
+                  <CloudUpload size={20} strokeWidth={2} aria-hidden="true" />
+                  <span>{driveActionUi === 'upload' ? 'Enviando…' : 'Enviar todos'}</span>
+                  <small>Aparelho → Drive</small>
+                </button>
+                <button className="settings-tile" aria-label="Escolher livros do Google Drive para importar"
+                  {...detail('Escolher do Drive',
+                    'Mostra os livros salvos no Drive para trazer só os escolhidos à biblioteca, um a um ou todos. Diferente de Baixar todos, aqui nada entra sem a escolha explícita de cada livro.')}
+                  onClick={openDriveImport}>
+                  <BookOpen size={20} strokeWidth={2} aria-hidden="true" />
+                  <span>Escolher do Drive</span>
+                  <small>Importar seletivo</small>
+                </button>
+              </div>
+
+              {row(<RefreshCw size={19} strokeWidth={2} />, 'Sincronização automática',
+                'Ao conectar e, se ligada, também após salvar.',
+                toggle(drivePrefs.autoSync, (v) => setDrivePrefs((d) => ({ ...d, autoSync: v })), 'Sincronização automática'),
+                'Desligada, a sincronização acontece ao conectar e depois só quando solicitada nos botões acima. Ligada, também sincroniza após salvar alterações, mantendo o Drive atualizado sem ação manual.')}
+              {row(<Save size={19} strokeWidth={2} />, 'Salvar backup no Drive ao sincronizar',
+                'Envia os livros deste aparelho durante a sincronização.',
+                toggle(drivePrefs.saveToDrive, (v) => setDrivePrefs((d) => ({ ...d, saveToDrive: v })), 'Salvar backup no Drive ao sincronizar'),
+                'Controla o lado de envio da sincronização. Desligado, sincronizar só recebe o que está no Drive; Enviar todos continua funcionando como ação explícita, independente deste interruptor.')}
+            </section>
+
+            <div className="settings-grid">
+              <section className="settings-group" aria-label="Biblioteca" id="config-biblioteca">
+                <div className="group-label">Biblioteca</div>
+                {row(<Upload size={19} strokeWidth={2} />, 'Importar manuscrito', 'Arquivo de texto ou Markdown.',
+                  <button className="btn" onClick={() => pickFile('.txt,.md,.markdown,text/plain,text/markdown', importManuscriptFile)}>Importar</button>,
+                  'Cria um livro novo a partir de um arquivo .txt ou .md. Títulos marcados no texto viram capítulos e cenas; o arquivo original não é alterado.')}
+                {row(<History size={19} strokeWidth={2} />, 'Importar backup', 'Arquivo JSON de backup do Scriptor.',
+                  <button className="btn" onClick={() => pickFile('.json,application/json', importBackupFile)}>Importar</button>,
+                  'Restaura um livro de um arquivo JSON exportado pelo Scriptor, com estrutura, cenas, fichas, linha do tempo e capa. Entra como livro novo, sem substituir os existentes.')}
+                {row(<Trash2 size={19} strokeWidth={2} />, 'Lixeira',
+                  `${state.projects.filter((x) => x.deletedAt).length} livro(s) excluído(s).`,
+                  <button className="btn" onClick={() => setView({ kind: 'projectTrash' })}>Abrir</button>,
+                  'Livros excluídos ficam na lixeira e podem ser restaurados. Só somem de vez ao limpar a lixeira ou excluir definitivamente um item dela.')}
+              </section>
+
+              <section className="settings-group" aria-label="Aparência e sobre" id="config-aparencia">
+                <div className="group-label">Aparência</div>
+                <div className="list-row settings-row"
+                  {...detail('Tema', 'Alterna entre tema escuro e claro em todo o aplicativo, incluindo editor e ferramentas. A escolha fica salva neste aparelho e não altera o conteúdo nem a exportação dos livros.')}>
+                  <span className="index-icon" aria-hidden="true">
+                    {state.theme === 'dark' ? <Moon size={19} strokeWidth={2} /> : <Sun size={19} strokeWidth={2} />}
+                  </span>
+                  <div className="row-main">
+                    <div className="row-title">Tema</div>
+                    <div className="row-desc">Tema atual: {state.theme === 'dark' ? 'escuro' : 'claro'}.</div>
+                  </div>
+                  <div className="segmented" role="group" aria-label="Tema">
+                    <button className={state.theme === 'light' ? 'active' : ''} aria-pressed={state.theme === 'light'}
+                      onClick={() => setState((st) => ({ ...st, theme: 'light' }))}>Claro</button>
+                    <button className={state.theme === 'dark' ? 'active' : ''} aria-pressed={state.theme === 'dark'}
+                      onClick={() => setState((st) => ({ ...st, theme: 'dark' }))}>Escuro</button>
+                  </div>
+                </div>
+                <div className="group-label">Sobre</div>
+                <div className="list-row settings-row"
+                  {...detail('Scriptor — Estúdio de Escrita', `Versão ${APP_VERSION} instalada neste aparelho. A biblioteca, os livros e as configurações ficam salvos localmente; o backup no Drive é opcional e usa a conta de cada usuário.`)}>
+                  <img className="settings-logo" src={LOGO_DATA_URL} alt="Logo do Scriptor" />
+                  <div className="row-main">
+                    <div className="row-title">Scriptor — Estúdio de Escrita</div>
+                    <div className="row-desc">Versão {APP_VERSION}</div>
+                  </div>
+                </div>
+                {row(<Info size={19} strokeWidth={2} />, 'Atualizações',
+                  'Procura nova versão e pergunta antes de baixar.',
+                  <button className="btn" aria-label="Verificar atualizações" disabled={checkingUpdate} onClick={() => void checkUpdateManually()}>
+                    {checkingUpdate
+                      ? <><LoaderCircle className="spin" size={16} strokeWidth={2} aria-hidden="true" /> Verificando…</>
+                      : <><span className="btn-label-full">Verificar atualizações</span><span className="btn-label-short">Verificar</span></>}
+                  </button>,
+                  'Ao abrir, o aplicativo procura uma nova versão e pergunta antes de baixar, mostrando o progresso e pedindo confirmação para instalar. Este botão faz a mesma procura agora, sem esperar a próxima abertura.')}
+              </section>
+            </div>
           </div>
-        </div>
-        {row(<Info size={19} strokeWidth={2} />, 'Atualizações',
-          'Procura uma nova versão ao abrir e pergunta antes de baixar.',
-          <button className="btn" aria-label="Verificar atualizações" disabled={checkingUpdate} onClick={() => void checkUpdateManually()}>
-            {checkingUpdate
-              ? <><LoaderCircle className="spin" size={16} strokeWidth={2} aria-hidden="true" /> Verificando…</>
-              : <><span className="btn-label-full">Verificar atualizações</span><span className="btn-label-short">Verificar</span></>}
-          </button>)}
 
-        </section>
-        <section className="settings-group" aria-label="Aparência"><div className="group-label">Aparência</div>
-        {row(state.theme === 'dark' ? <Sun size={19} strokeWidth={2} /> : <Moon size={19} strokeWidth={2} />,
-          'Tema', `Tema atual: ${state.theme === 'dark' ? 'escuro' : 'claro'}.`,
-          <button className="btn" onClick={() => setState((st) => ({ ...st, theme: st.theme === 'dark' ? 'light' : 'dark' }))}>
-            {state.theme === 'dark' ? 'Tema claro' : 'Tema escuro'}</button>)}
-        </section>
+          <aside className="settings-detail" aria-live="polite">
+            <div className="settings-detail-card" key={shownDetail.title}>
+              <div className="group-label">Detalhes</div>
+              <h2>{shownDetail.title}</h2>
+              <p>{shownDetail.body}</p>
+            </div>
+          </aside>
+        </div>
       </div>
     );
   };
-
   const renderLibrary = () => {
     const books = state.projects.filter((p) => !p.deletedAt);
     return (
@@ -2117,55 +2195,104 @@ function Workspace(props: WorkspaceProps) {
   const renderAnalysis = () => {
     const targetScenes = analysisScope === 'cena' && scene ? [scene] : scenes;
     const analysis = analyzeText(targetScenes);
+    const maxWordCount = analysis.repeatedWords[0]?.count ?? 1;
+    const findings = analysis.repeatedWords.length + analysis.repeatedPhrases.length + analysis.longSentences.length;
+    const emptyLine = (text: string) => (
+      <p className="analysis-empty"><Check size={15} strokeWidth={2} aria-hidden="true" /> {text}</p>
+    );
     return (
-      <div className="content-page">
+      <div className="content-page analysis-page">
         {toolBack('Análise de texto')}
-        <div className="goal-row" role="group" aria-label="Alcance da análise">
-          <button className={`btn chip-btn${analysisScope === 'cena' ? ' primary' : ''}`}
+        <div className="segmented analysis-scope" role="group" aria-label="Alcance da análise">
+          <button className={analysisScope === 'cena' ? 'active' : ''} aria-pressed={analysisScope === 'cena'}
             onClick={() => setAnalysisScope('cena')}>Cena atual</button>
-          <button className={`btn chip-btn${analysisScope === 'livro' ? ' primary' : ''}`}
+          <button className={analysisScope === 'livro' ? 'active' : ''} aria-pressed={analysisScope === 'livro'}
             onClick={() => setAnalysisScope('livro')}>Livro inteiro</button>
         </div>
-        <p className="muted small">
-          {analysis.totalWords.toLocaleString('pt-BR')} palavras · {analysis.sentences} frases ·
-          média de {analysis.averageSentenceWords.toLocaleString('pt-BR')} palavras por frase
-        </p>
-        <div className="group-label">Palavras mais repetidas</div>
-        {analysis.repeatedWords.length === 0
-          ? <div className="empty">Nenhuma repetição relevante por enquanto.</div>
-          : (
-            <div className="goal-row">
-              {analysis.repeatedWords.map((item) => (
-                <span key={item.word} className="scene-chip">{item.word} · {item.count}×</span>
+
+        <div className="analysis-stats" aria-label="Resumo da análise">
+          <div className="analysis-stat">
+            <strong>{analysis.totalWords.toLocaleString('pt-BR')}</strong><span>palavras</span>
+          </div>
+          <div className="analysis-stat">
+            <strong>{analysis.sentences.toLocaleString('pt-BR')}</strong><span>frases</span>
+          </div>
+          <div className="analysis-stat">
+            <strong>{analysis.averageSentenceWords.toLocaleString('pt-BR')}</strong><span>palavras por frase</span>
+          </div>
+          <div className="analysis-stat">
+            <strong>{findings}</strong><span>{findings === 1 ? 'ponto para rever' : 'pontos para rever'}</span>
+          </div>
+        </div>
+
+        <div className="analysis-grid">
+          <section className="analysis-card" aria-label="Palavras mais repetidas">
+            <div className="analysis-card-head">
+              <Repeat size={17} strokeWidth={2} aria-hidden="true" />
+              <h3>Palavras repetidas</h3>
+              <span className="count-badge">{analysis.repeatedWords.length}</span>
+            </div>
+            {analysis.repeatedWords.length === 0
+              ? emptyLine('Nenhuma repetição relevante.')
+              : (
+                <ul className="analysis-rank">
+                  {analysis.repeatedWords.map((item) => (
+                    <li key={item.word}>
+                      <span className="analysis-rank-word">{item.word}</span>
+                      <span className="analysis-bar" aria-hidden="true">
+                        <span style={{ width: `${Math.max(8, Math.round((item.count / maxWordCount) * 100))}%` }} />
+                      </span>
+                      <span className="analysis-rank-count">{item.count}×</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+          </section>
+
+          <section className="analysis-card" aria-label="Expressões repetidas">
+            <div className="analysis-card-head">
+              <Highlighter size={17} strokeWidth={2} aria-hidden="true" />
+              <h3>Expressões repetidas</h3>
+              <span className="count-badge">{analysis.repeatedPhrases.length}</span>
+            </div>
+            {analysis.repeatedPhrases.length === 0
+              ? emptyLine('Nenhuma expressão repetida 3 vezes ou mais.')
+              : (
+                <ul className="analysis-phrases">
+                  {analysis.repeatedPhrases.map((item) => (
+                    <li key={item.phrase}>
+                      <span>“{item.phrase}”</span>
+                      <span className="count-badge">{item.count}×</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+          </section>
+
+          <section className="analysis-card analysis-card-wide" aria-label="Frases longas">
+            <div className="analysis-card-head">
+              <AlignLeft size={17} strokeWidth={2} aria-hidden="true" />
+              <h3>Frases longas</h3>
+              <span className="analysis-card-note">mais de 35 palavras</span>
+              <span className="count-badge">{analysis.longSentences.length}</span>
+            </div>
+            {analysis.longSentences.length === 0
+              ? emptyLine('Nenhuma frase longa demais.')
+              : analysis.longSentences.map((item, i) => (
+                <button key={`${item.sceneId}-${i}`} className="analysis-sentence-row" onClick={() => goScene(item.sceneId)}>
+                  <span className="row-main">
+                    <span className="analysis-sentence">{item.text}</span>
+                    <span className="row-desc">{item.sceneTitle}</span>
+                  </span>
+                  <span className="count-badge">{item.words} palavras</span>
+                  <ChevronRight size={17} strokeWidth={2} aria-hidden="true" />
+                </button>
               ))}
-            </div>
-          )}
-        <div className="group-label">Expressões repetidas</div>
-        {analysis.repeatedPhrases.length === 0
-          ? <div className="empty">Nenhuma expressão repetida 3 vezes ou mais.</div>
-          : analysis.repeatedPhrases.map((item) => (
-            <div key={item.phrase} className="list-row">
-              <span className="index-icon" aria-hidden="true"><Repeat size={18} strokeWidth={2} /></span>
-              <span className="row-main"><span className="row-title">“{item.phrase}”</span></span>
-              <span className="count-badge">{item.count}×</span>
-            </div>
-          ))}
-        <div className="group-label">Frases longas (mais de 35 palavras)</div>
-        {analysis.longSentences.length === 0
-          ? <div className="empty">Nenhuma frase longa demais.</div>
-          : analysis.longSentences.map((item, i) => (
-            <button key={`${item.sceneId}-${i}`} className="list-row analysis-row" onClick={() => goScene(item.sceneId)}>
-              <span className="row-main">
-                <span className="row-title analysis-sentence">{item.text}</span>
-                <span className="row-desc">{item.sceneTitle} · {item.words} palavras</span>
-              </span>
-              <ChevronRight size={18} strokeWidth={2} aria-hidden="true" />
-            </button>
-          ))}
+          </section>
+        </div>
       </div>
     );
   };
-
   const renderPresence = () => {
     const entries = presenceMap(p);
     const orderedScenes = orderedNodes(p.nodes).filter((n) => n.type === 'scene');
@@ -2520,14 +2647,13 @@ function Workspace(props: WorkspaceProps) {
   const cardForm = (existing?: Card, presetType?: CardType) => {
     let title = existing?.title ?? '';
     let body = existing?.body ?? '';
-    let type: CardType = existing?.type ?? presetType ?? 'personagem';
+    /* 0.8.2: sem seletor de tipo. A ficha nova nasce no tipo da aba
+       em que foi criada (Personagens/Locais/Notas) e a existente
+       mantém o próprio tipo ao editar. */
+    const type: CardType = existing?.type ?? presetType ?? 'personagem';
     const linked = new Set(existing?.linkedSceneIds ?? []);
     setOverlay(
-      <Modal title={existing ? 'Editar ficha' : 'Nova ficha'} onClose={closeOverlay}>
-        <label>Tipo</label>
-        <select defaultValue={type} onChange={(e) => (type = e.target.value as CardType)}>
-          {(Object.keys(CARD_LABELS) as CardType[]).map((k) => <option key={k} value={k}>{CARD_LABELS[k].singular}</option>)}
-        </select>
+      <Modal title={`${existing ? 'Editar ficha' : 'Nova ficha'} · ${CARD_LABELS[type].singular}`} onClose={closeOverlay}>
         <label>Nome</label>
         <input autoFocus defaultValue={title} onChange={(e) => (title = e.target.value)} />
         <label>Descrição</label>
@@ -2585,7 +2711,11 @@ function Workspace(props: WorkspaceProps) {
             </button>
           )}
           <h2 style={{ fontSize: 22, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Fichas{props.cardFilter ? ` · ${CARD_LABELS[props.cardFilter].plural}` : ''}</h2>
-          <button className="btn primary" onClick={() => cardForm(undefined, props.cardFilter ?? undefined)}><Plus size={16} strokeWidth={2} aria-hidden="true" /> Nova ficha</button>
+          {/* 0.8.2: Nova ficha só dentro de Personagens/Locais/Notas,
+              já no tipo da aba; a aba inicial só escolhe o grupo. */}
+          {props.cardFilter && (
+            <button className="btn primary" onClick={() => cardForm(undefined, props.cardFilter ?? undefined)}><Plus size={16} strokeWidth={2} aria-hidden="true" /> Nova ficha</button>
+          )}
         </div>
         <div className="search-row">
           <Search className="search-icon" size={16} strokeWidth={2} aria-hidden="true" />
