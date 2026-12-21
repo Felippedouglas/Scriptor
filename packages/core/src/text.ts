@@ -1,4 +1,5 @@
 import type { BookNode, Project } from './types';
+import { tocHtml } from './pages';
 import { createProject, uid } from './types';
 
 const ENTITIES: Record<string, string> = {
@@ -153,8 +154,9 @@ export function exportTxt(project: Project): string {
   if (project.subtitle) parts.push(project.subtitle);
   if (project.author) parts.push(project.author);
   for (const node of orderedNodes(project.nodes)) {
-    if (node.type === 'scene') {
-      const text = htmlToText(node.content);
+    if (node.type === 'scene' || node.type === 'page') {
+      if (node.type === 'page') parts.push(node.title.toUpperCase());
+      const text = htmlToText(node.pageKind === 'sumario' ? tocHtml(project) : node.content);
       if (text) parts.push(text);
     } else {
       parts.push(node.title.toUpperCase());
@@ -169,8 +171,13 @@ export function exportMarkdown(project: Project): string {
   if (project.author) parts.push(project.author);
   for (const node of orderedNodes(project.nodes)) {
     if (node.type === 'part') parts.push(`## ${node.title}`);
-    else if (node.type === 'chapter') parts.push(`### ${node.title}`);
-    else {
+    else if (node.type === 'chapter' || node.type === 'page') {
+      parts.push(`### ${node.title}`);
+      if (node.type === 'page') {
+        const md = htmlToMarkdown(node.pageKind === 'sumario' ? tocHtml(project) : node.content);
+        if (md) parts.push(md);
+      }
+    } else {
       const md = htmlToMarkdown(node.content);
       if (md) parts.push(md);
     }
@@ -209,7 +216,7 @@ export function searchReplaceInHtml(
 export function countOccurrences(project: Project, search: string): number {
   if (!search) return 0;
   return project.nodes
-    .filter((n) => n.type === 'scene')
+    .filter((n) => n.type === 'scene' || n.type === 'page')
     .reduce((sum, n) => sum + searchReplaceInHtml(n.content, search, search).count, 0);
 }
 
@@ -220,7 +227,7 @@ export function replaceInProject(
 ): { project: Project; count: number } {
   let count = 0;
   const nodes = project.nodes.map((n) => {
-    if (n.type !== 'scene') return n;
+    if (n.type !== 'scene' && n.type !== 'page') return n;
     const result = searchReplaceInHtml(n.content, search, replacement);
     count += result.count;
     return result.count ? { ...n, content: result.html } : n;

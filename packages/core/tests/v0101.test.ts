@@ -6,9 +6,11 @@ const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
 
 describe('0.10.1 — correções mobile e select de gêneros', () => {
   it('só as opções descem: ícone, título e descrição juntos no cabeçalho', () => {
-    // As duas linhas empilhadas agrupam ícone + texto num cabeçalho
+    // As linhas empilhadas agrupam ícone + texto num cabeçalho
     // próprio; o segmentado é o único item que vai para baixo.
-    expect(app.match(/settings-row-head/g)).toHaveLength(2);
+    // (Eram 2 na 0.10.1; o Tema entrou no mesmo padrão em
+    // 2026-12-21, quando as opções passaram a ocupar a largura toda.)
+    expect(app.match(/settings-row-head/g)).toHaveLength(3);
     expect(css).toContain('.settings-row-head {');
     expect(css).toMatch(/\.settings-row-head \{[^}]*display: flex/);
     expect(css).toContain('.settings-row-head { flex: 1 1 100%; gap: 10px; }');

@@ -85,6 +85,7 @@ const NODE_LABEL: Record<
   part: { singular: 'parte', plural: 'partes', renamed: 'renomeada', feminine: true },
   chapter: { singular: 'capítulo', plural: 'capítulos', renamed: 'renomeado', feminine: false },
   scene: { singular: 'cena', plural: 'cenas', renamed: 'renomeada', feminine: true },
+  page: { singular: 'página', plural: 'páginas', renamed: 'renomeada', feminine: true },
 };
 
 function counted(count: number, singular: string, plural: string, suffix: string): string {

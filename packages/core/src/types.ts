@@ -4,7 +4,11 @@ import { bookLayout, buildLayout, type LayoutId } from './layouts';
 export type { GenreId };
 
 export type Theme = 'dark' | 'light';
-export type NodeType = 'part' | 'chapter' | 'scene';
+export type NodeType = 'part' | 'chapter' | 'scene' | 'page';
+/** Páginas de abertura/encerramento do livro (0.12.0). */
+export type PageKind =
+  | 'folha-de-rosto' | 'creditos' | 'dedicatoria' | 'epigrafe' | 'sumario'
+  | 'prefacio' | 'agradecimentos' | 'sobre-o-autor' | 'contracapa';
 export type SceneStatus = 'ideia' | 'rascunho' | 'revisao' | 'pronto' | 'final';
 export type CardType = 'personagem' | 'local' | 'nota';
 export type IndentSize = 'nenhum' | 'pequeno' | 'medio' | 'grande';
@@ -43,6 +47,42 @@ export interface BookNode {
   startingPoint?: boolean;
   /** Linhas narrativas/etiquetas da cena (0.11.0). */
   tags?: string[];
+  /** Tipo da página do livro, quando type é 'page' (0.12.0). */
+  pageKind?: PageKind;
+  /** Narrador/POV da cena (0.12.0). */
+  pov?: string;
+  /** Tensão da cena, 1–5 (0.12.0); ausente = não avaliada. */
+  tension?: number;
+  /** Objetivo, conflito e desfecho da cena (0.12.0). */
+  goal?: string;
+  conflict?: string;
+  outcome?: string;
+  /** Quando a cena acontece na história (0.12.0), texto livre. */
+  storyWhen?: string;
+}
+
+/** Promessa narrativa: plantio e recompensa (0.12.0). */
+export interface StoryPromise {
+  id: string;
+  title: string;
+  plantedSceneId?: string;
+  resolvedSceneId?: string;
+  note?: string;
+}
+
+/** Termo do glossário do mundo (0.12.0). */
+export interface GlossaryTerm {
+  id: string;
+  term: string;
+  definition: string;
+}
+
+/** Referência de pesquisa: link e nota (0.12.0). */
+export interface ResearchRef {
+  id: string;
+  title: string;
+  url: string;
+  note?: string;
 }
 
 export interface Card {
@@ -128,6 +168,12 @@ export interface Project {
   writingDays?: WritingDay[];
   /** Gêneros/tipos de escrita (0.10.0); ausente em livros antigos = padrão. */
   genres?: GenreId[];
+  /** Plantios e recompensas (0.12.0). */
+  promises?: StoryPromise[];
+  /** Glossário do mundo (0.12.0). */
+  glossary?: GlossaryTerm[];
+  /** Referências de pesquisa (0.12.0). */
+  research?: ResearchRef[];
 }
 
 export interface AppState {

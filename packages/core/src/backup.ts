@@ -5,6 +5,8 @@ import { sanitizeSceneHtml, slugify } from './text';
 import { normalizeReviewMarks } from './review';
 import { normalizeWritingDays } from './tools';
 import { normalizeGenres } from './genres';
+import { normalizePageKind } from './pages';
+import { normalizeGlossary, normalizePromises, normalizeResearch } from './extras';
 
 /**
  * Formato de backup do Scriptor (versionado). É o mesmo arquivo usado na
@@ -100,13 +102,21 @@ function validateProject(v: unknown): Project {
     nodes: p.nodes.map((n, i) => ({
       id: n.id,
       parentId: typeof n.parentId === 'string' ? n.parentId : null,
-      type: n.type === 'part' || n.type === 'chapter' ? n.type : 'scene',
+      type: n.type === 'part' || n.type === 'chapter' || n.type === 'page' ? n.type : 'scene',
       title: n.title,
       content: typeof n.content === 'string' ? sanitizeSceneHtml(n.content) : '',
       status: ['ideia', 'revisao', 'pronto', 'final'].includes(n.status) ? n.status : 'rascunho',
       notes: typeof n.notes === 'string' ? n.notes : undefined,
       startingPoint: n.startingPoint === true ? true : undefined,
       tags: normalizeTags(n.tags),
+      pageKind: normalizePageKind(n.pageKind),
+      pov: typeof n.pov === 'string' ? n.pov.slice(0, 120) : undefined,
+      tension: typeof n.tension === 'number' && n.tension >= 1 && n.tension <= 5
+        ? Math.round(n.tension) : undefined,
+      goal: typeof n.goal === 'string' ? n.goal.slice(0, 500) : undefined,
+      conflict: typeof n.conflict === 'string' ? n.conflict.slice(0, 500) : undefined,
+      outcome: typeof n.outcome === 'string' ? n.outcome.slice(0, 500) : undefined,
+      storyWhen: typeof n.storyWhen === 'string' ? n.storyWhen.slice(0, 120) : undefined,
       order: typeof n.order === 'number' ? n.order : i,
     })),
     cards: normalizeCards(p.cards),
@@ -116,6 +126,9 @@ function validateProject(v: unknown): Project {
     reviewMarks: normalizeReviewMarks(p.reviewMarks),
     writingDays: normalizeWritingDays(p.writingDays),
     genres: normalizeGenres(p.genres),
+    promises: normalizePromises(p.promises),
+    glossary: normalizeGlossary(p.glossary),
+    research: normalizeResearch(p.research),
   };
 }
 
@@ -230,6 +243,12 @@ export function prepareImportedProject(project: Project, existingIds: Set<string
       ...n,
       id: remap(n.id),
       parentId: n.parentId ? remap(n.parentId) : null,
+    })),
+    promises: (p.promises ?? []).map((pr) => ({
+      ...pr,
+      id: uid(),
+      plantedSceneId: pr.plantedSceneId ? remap(pr.plantedSceneId) : undefined,
+      resolvedSceneId: pr.resolvedSceneId ? remap(pr.resolvedSceneId) : undefined,
     })),
     cards: p.cards.map((c) => ({
       ...c,

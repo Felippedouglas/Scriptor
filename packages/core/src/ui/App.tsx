@@ -4,7 +4,7 @@ import {
   Bold, Book, Bookmark, BookOpen, Check, ChevronDown, ChevronRight, Clock, CloudDownload, CloudUpload, Copy, Download,
   ChevronUp, FileText, Focus, Highlighter, History, ImagePlus, Italic, Layers, Link2, MapPin, Minus, Moon,
   Info, LoaderCircle, LogOut, MoreHorizontal, NotebookPen, PanelLeft, PenLine, Pencil, Plus, Quote, RefreshCw,
-  BarChart3, CalendarClock, LayoutGrid, ListChecks, Pause, Play, Repeat, RotateCcw, Save, Search, SeparatorHorizontal, Sparkles, Square,
+  BarChart3, CalendarClock, GitCompareArrows, LayoutGrid, ListChecks, Network, Pause, Play, Repeat, RotateCcw, Save, Search, SeparatorHorizontal, Sparkles, Square,
   Sun, Timer, Trash2, Upload, User, Users, Volume2, Wrench, X,
   type LucideIcon,
 } from 'lucide-react';
@@ -35,7 +35,7 @@ import {
 } from '../tools';
 import { addVersionSnapshot, createVersionSnapshot, maybeCreateAutoVersion, versionKind } from '../history';
 import { GENRES, bookGenres, normalizeGenres, type GenreId } from '../genres';
-import { BOOK_LAYOUTS, bookLayout, type LayoutId } from '../layouts';
+import { BOOK_LAYOUTS, type LayoutId } from '../layouts';
 import {
   READING_POSITION_KEY, parseReadingPositions, resolveLastScene,
   type ReadingPositions,
@@ -46,6 +46,11 @@ import {
   outlineDocument, parseTags, pendingMarks as pendingTextMarks, plotThreads, readability,
   styleCheck, type NameStyle,
 } from '../features';
+import { BOOK_PAGES, createBookPage, tocHtml } from '../pages';
+import {
+  glossaryMarkdown, povReport, promiseReport, publishChecklist, relationshipMap,
+  scenesWithoutGoal, tensionCurve, wordDiff, writingCalendar,
+} from '../extras';
 import { openExportedFile, releaseExportedFile, saveExportedFile } from '../files';
 import {
   GoogleDriveClient, decideSync, formatLastSync, getGoogleClientId, isNativeApp,
@@ -58,7 +63,8 @@ type Tab = 'estrutura' | 'editor' | 'fichas' | 'ferramentas';
 interface DriveConflict { project: Project; file: DriveBackupFile }
 type ToolView = 'indice' | 'livro' | 'tempo' | 'fichas' | 'revisao' | 'buscar' | 'versoes' | 'exportar' | 'lixeira'
   | 'estatisticas' | 'sprint' | 'analise' | 'presenca' | 'leitura' | 'oficina'
-  | 'quadro' | 'consistencia' | 'nomes' | 'prazo' | 'sinopse';
+  | 'quadro' | 'consistencia' | 'nomes' | 'prazo' | 'sinopse'
+  | 'planejamento' | 'relacoes' | 'publicacao';
 
 const CARD_LABELS: Record<CardType, { plural: string; singular: string; icon: LucideIcon; desc: string }> = {
   personagem: { plural: 'Personagens', singular: 'Personagem', icon: User, desc: 'Perfis, objetivos e conflitos' },
@@ -180,7 +186,6 @@ function NewBookModal({ onClose, onCreate }: {
   const [author, setAuthor] = useState('');
   const [genres, setGenres] = useState<GenreId[]>([]);
   const [layoutId, setLayoutId] = useState<LayoutId>('romance-classico');
-  const layout = bookLayout(layoutId);
   return (
     <Modal title="Novo livro" onClose={onClose}>
       <label htmlFor="nb-title">Nome do livro</label>
@@ -194,18 +199,37 @@ function NewBookModal({ onClose, onCreate }: {
         em Ferramentas → Livro.
       </p>
       <GenrePicker value={genres} onChange={setGenres} />
-      <label htmlFor="nb-layout">Layout inicial</label>
-      <select id="nb-layout" value={layoutId}
-        onChange={(e) => setLayoutId(e.target.value as LayoutId)}>
-        {BOOK_LAYOUTS.map((l) => (
-          <option key={l.id} value={l.id}>{l.label}</option>
-        ))}
-      </select>
-      <p className="muted small" style={{ margin: '8px 0 0' }}>
-        {layout.hint}
-        {layout.suggestedGoal > 0
-          && ` Meta sugerida: ${layout.suggestedGoal.toLocaleString('pt-BR')} palavras.`}
+      <label>Layout inicial</label>
+      <p className="muted small" style={{ margin: '0 0 8px' }}>
+        Veja como o livro começa em cada modelo. Dá para mudar tudo depois.
       </p>
+      <div className="layout-grid" role="radiogroup" aria-label="Layout inicial">
+        {BOOK_LAYOUTS.map((l) => (
+          <button key={l.id} type="button" role="radio" aria-checked={layoutId === l.id}
+            className={`layout-card${layoutId === l.id ? ' selected' : ''}`}
+            onClick={() => setLayoutId(l.id)}>
+            <span className="layout-preview" aria-hidden="true">
+              {l.structure.length === 0
+                ? <span className="layout-preview-empty">Página em branco</span>
+                : l.structure.flatMap((node) => [
+                  <span key={node.title} className={`layout-line ${node.type}`}>{node.title}</span>,
+                  ...(node.children ?? []).map((child) => (
+                    <span key={`${node.title}-${child.title}`} className={`layout-line ${child.type} indent`}>
+                      {child.title}
+                    </span>
+                  )),
+                ])}
+            </span>
+            <span className="layout-card-title">{l.label}</span>
+            <span className="layout-card-hint">{l.hint}</span>
+            {l.suggestedGoal > 0 && (
+              <span className="layout-card-goal">
+                Meta sugerida: {l.suggestedGoal.toLocaleString('pt-BR')} palavras
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
       <div className="modal-actions">
         <button className="btn" onClick={onClose}>Cancelar</button>
         <button className="btn primary"
@@ -1297,14 +1321,16 @@ export function App({ storage }: { storage?: StorageAdapter }) {
 
               <section className="settings-group" aria-label="Aparência e sobre" id="config-aparencia">
                 <div className="group-label">Aparência</div>
-                <div className="list-row settings-row"
+                <div className="list-row settings-row settings-row-stacked"
                   {...detail('Tema', 'Escolha a aparência que cansa menos a vista: escuro para escrever à noite, claro para ambientes bem iluminados. A escolha vale para todo o aplicativo e fica salva neste aparelho.')}>
-                  <span className="index-icon" aria-hidden="true">
-                    {state.theme === 'dark' ? <Moon size={19} strokeWidth={2} /> : <Sun size={19} strokeWidth={2} />}
-                  </span>
-                  <div className="row-main">
-                    <div className="row-title">Tema</div>
-                    <div className="row-desc">Tema atual: {state.theme === 'dark' ? 'escuro' : 'claro'}.</div>
+                  <div className="settings-row-head">
+                    <span className="index-icon" aria-hidden="true">
+                      {state.theme === 'dark' ? <Moon size={19} strokeWidth={2} /> : <Sun size={19} strokeWidth={2} />}
+                    </span>
+                    <div className="row-main">
+                      <div className="row-title">Tema</div>
+                      <div className="row-desc">Tema atual: {state.theme === 'dark' ? 'escuro' : 'claro'}.</div>
+                    </div>
                   </div>
                   <div className="segmented" role="group" aria-label="Tema">
                     <button className={state.theme === 'light' ? 'active' : ''} aria-pressed={state.theme === 'light'}
@@ -1786,6 +1812,11 @@ function Workspace(props: WorkspaceProps) {
   const [nameStyle, setNameStyle] = useState<NameStyle>('fantasia');
   const [generatedNames, setGeneratedNames] = useState<string[]>(() => generateNames('fantasia'));
   const [interviewCardId, setInterviewCardId] = useState('');
+  const [promiseTitle, setPromiseTitle] = useState('');
+  const [glossaryTerm, setGlossaryTerm] = useState('');
+  const [glossaryDef, setGlossaryDef] = useState('');
+  const [researchTitle, setResearchTitle] = useState('');
+  const [researchUrl, setResearchUrl] = useState('');
   const [sprintGoal, setSprintGoal] = useState(500);
   const sprintWords = sprint ? Math.max(0, projectWordCount(p) - sprint.startWords) : 0;
   useEffect(() => {
@@ -2228,6 +2259,7 @@ function Workspace(props: WorkspaceProps) {
       part: 'Nova parte',
       chapter: `Novo ${main.chapterLabel.toLowerCase()}`,
       scene: `Nova ${main.sceneLabel.toLowerCase()}`,
+      page: 'Nova página',
     };
     promptModal(labels[type], 'Nome', '', (title) => {
       const siblings = p.nodes.filter((n) => n.parentId === parentId);
@@ -2257,6 +2289,30 @@ function Workspace(props: WorkspaceProps) {
     props.setTab('editor');
   };
 
+  /* Páginas do livro (0.12.0): dedicatória, sumário, sobre o autor… */
+  const addPageSheet = () =>
+    setOverlay(
+      <Sheet title="Nova página do livro" onClose={closeOverlay}
+        items={BOOK_PAGES.map((spec) => ({
+          label: spec.label,
+          detail: spec.hint,
+          icon: Book,
+          onClick: () => {
+            const existing = p.nodes.find((n) => n.type === 'page' && n.pageKind === spec.id);
+            if (existing) {
+              props.setSceneId(existing.id);
+              props.setTab('editor');
+              showToast(`A página ${spec.label} já existe no livro.`);
+              return;
+            }
+            const node = createBookPage(p, spec.id, uid);
+            update((proj) => ({ ...proj, nodes: [...proj.nodes, node] }));
+            props.setSceneId(node.id);
+            props.setTab('editor');
+          },
+        }))} />,
+    );
+
   const moveNode = (node: BookNode, dir: -1 | 1) => {
     update((proj) => {
       const siblings = proj.nodes.filter((n) => n.parentId === node.parentId).sort((a, b) => a.order - b.order);
@@ -2284,8 +2340,21 @@ function Workspace(props: WorkspaceProps) {
   const nodeMenu = (node: BookNode) =>
     setOverlay(
       <Sheet title={node.title} onClose={closeOverlay} items={[
-        ...(node.type !== 'scene'
+        ...(node.type === 'chapter' || node.type === 'part'
           ? [{ label: 'Nova cena aqui', icon: Plus, onClick: () => addNode('scene', node.id) }]
+          : []),
+        ...(node.type === 'page' && node.pageKind === 'sumario'
+          ? [{
+            label: 'Atualizar sumário', icon: RefreshCw,
+            onClick: () => {
+              update((proj) => ({
+                ...proj,
+                nodes: proj.nodes.map((n) => (n.id === node.id ? { ...n, content: tocHtml(proj) } : n)),
+              }));
+              props.setSceneId(node.id);
+              showToast('Sumário atualizado a partir da estrutura.');
+            },
+          }]
           : []),
         ...(node.type === 'part'
           ? [{ label: 'Novo capítulo aqui', icon: Plus, onClick: () => addNode('chapter', node.id) }]
@@ -2311,7 +2380,7 @@ function Workspace(props: WorkspaceProps) {
             },
           }]
           : []),
-        ...(node.type !== 'scene'
+        ...(node.type === 'chapter' || node.type === 'part'
           ? [{
             label: 'Exportar capítulo (.txt)', icon: Download,
             onClick: () => {
@@ -2348,6 +2417,7 @@ function Workspace(props: WorkspaceProps) {
                 { label: 'Nova parte', icon: Plus, onClick: () => addNode('part', null) },
                 { label: `Novo ${bookGenres(p.genres).main.chapterLabel.toLowerCase()}`, icon: Plus, onClick: () => addNode('chapter', null) },
                 { label: `Nova ${bookGenres(p.genres).main.sceneLabel.toLowerCase()}`, icon: Plus, onClick: () => addNode('scene', null) },
+                { label: 'Nova página do livro', detail: 'Dedicatória, sumário, sobre o autor…', icon: Book, onClick: addPageSheet },
               ]} />,
             )
           }><Plus size={20} strokeWidth={1.9} aria-hidden="true" /></button>
@@ -2356,7 +2426,8 @@ function Workspace(props: WorkspaceProps) {
         <div key={node.id} className={`tree-row ${node.type}${scene?.id === node.id ? ' selected' : ''}`}
           style={{ paddingLeft: 8 + depthOf(node) * 14 }}>
           <span className={`tree-type-icon ${node.type}`} aria-hidden="true">
-            {node.type === 'part' ? <Layers size={15} strokeWidth={2} />
+            {node.type === 'page' ? <Book size={15} strokeWidth={2} />
+              : node.type === 'part' ? <Layers size={15} strokeWidth={2} />
               : node.type === 'chapter'
                 ? (/^(prólogo|epílogo)/i.test(node.title)
                   ? <Bookmark size={15} strokeWidth={2} />
@@ -2365,7 +2436,9 @@ function Workspace(props: WorkspaceProps) {
           </span>
           <button className="row-title" style={{ background: 'none', border: 'none', color: 'inherit', textAlign: 'left', padding: 0, font: 'inherit' }}
             onClick={() => {
-              if (node.type === 'scene') { props.setSceneId(node.id); props.setTab('editor'); }
+              if (node.type === 'scene' || node.type === 'page') {
+                props.setSceneId(node.id); props.setTab('editor');
+              }
             }}>
             {node.title}
           </button>
@@ -2388,6 +2461,7 @@ function Workspace(props: WorkspaceProps) {
                 { label: 'Novo capítulo', icon: BookOpen, onClick: () => addNode('chapter', null) },
                 { label: 'Prólogo', icon: Bookmark, onClick: () => addNamedChapter('Prólogo') },
                 { label: 'Epílogo', icon: Bookmark, onClick: () => addNamedChapter('Epílogo') },
+                { label: 'Nova página do livro', detail: 'Dedicatória, sumário, sobre o autor…', icon: Book, onClick: addPageSheet },
               ]} />,
             )
           }><MoreHorizontal size={19} strokeWidth={2} aria-hidden="true" /></button>
@@ -2497,6 +2571,14 @@ function Workspace(props: WorkspaceProps) {
             Melhor dia: {stats.bestDay.words.toLocaleString('pt-BR')} palavras · {stats.activeDays} dia(s) de escrita registrados
           </p>
         )}
+        <div className="group-label">Calendário de escrita</div>
+        <div className="writing-calendar" aria-label="Calendário de escrita das últimas 17 semanas">
+          {writingCalendar(p).map((day) => (
+            <span key={day.date} className={`calendar-day level-${day.level}`}
+              title={`${day.date.split('-').reverse().join('/')}: ${day.words.toLocaleString('pt-BR')} palavras`} />
+          ))}
+        </div>
+        <p className="muted small">Cada quadrado é um dia; quanto mais forte a cor, mais palavras.</p>
         <div className="group-label">Cenas por status</div>
         <div className="goal-row">
           {statusCounts.map(({ status, count }) => (
@@ -3062,6 +3144,193 @@ function Workspace(props: WorkspaceProps) {
     );
   };
 
+
+  /* Ferramentas 0.12.0: planejamento, relações/mundo e publicação. */
+  const renderPlanejamento = () => {
+    const pov = povReport(p);
+    const curve = tensionCurve(p);
+    const promises = promiseReport(p);
+    const withoutGoal = scenesWithoutGoal(p);
+    const sceneOptions = orderedNodes(p.nodes).filter((n) => n.type === 'scene');
+    return (
+      <div className="content-page">
+        {toolBack('Planejamento da história')}
+        <div className="group-label">Narrador por cena (POV)</div>
+        <p className="muted small">Defina o narrador nas opções da cena no editor. Aqui você vê o equilíbrio entre eles.</p>
+        {pov.stats.length === 0
+          ? <p className="muted small">Nenhuma cena com narrador definido ainda.</p>
+          : pov.stats.map((stat) => (
+            <div key={stat.pov} className="list-row"><div className="row-main">
+              <div className="row-title">{stat.pov}</div>
+              <div className="row-desc">{stat.scenes} cena(s) · {stat.words.toLocaleString('pt-BR')} palavras · maior sequência: {stat.longestRun} cena(s) seguidas</div>
+            </div></div>
+          ))}
+        {pov.withoutPov > 0 && <p className="muted small">{pov.withoutPov} cena(s) sem narrador definido.</p>}
+        <div className="group-label">Curva de tensão</div>
+        <p className="muted small">Avalie a tensão de cada cena (1 a 5) nas opções da cena e veja o ritmo do livro inteiro.</p>
+        {curve.rated === 0
+          ? <p className="muted small">Nenhuma cena avaliada ainda.</p>
+          : (
+            <>
+              <div className="tension-chart" aria-label="Curva de tensão das cenas">
+                {curve.points.map((point) => (
+                  <button key={point.sceneId} className="tension-bar-wrap"
+                    title={`${point.title}: tensão ${point.tension ?? 'não avaliada'}`}
+                    onClick={() => goScene(point.sceneId)}>
+                    <span className="tension-bar" style={{ height: `${(point.tension ?? 0) * 20}%` }} />
+                  </button>
+                ))}
+              </div>
+              <p className="muted small">
+                {curve.rated} de {curve.points.length} cena(s) avaliadas.
+                {curve.flatStretches > 0 ? ` ${curve.flatStretches} trecho(s) com 3 ou mais cenas seguidas de tensão baixa.` : ''}
+              </p>
+            </>
+          )}
+        <div className="group-label">Plantios e recompensas</div>
+        <p className="muted small">Promessas feitas ao leitor — objetos, segredos, perguntas — e onde cada uma se resolve.</p>
+        <div className="goal-row">
+          <input placeholder="Nova promessa (ex.: a chave escondida)" aria-label="Nova promessa narrativa"
+            value={promiseTitle} onChange={(e) => setPromiseTitle(e.target.value)} style={{ flex: 1 }} />
+          <button className="btn" disabled={!promiseTitle.trim()} onClick={() => {
+            update((proj) => ({ ...proj, promises: [...(proj.promises ?? []), { id: uid(), title: promiseTitle.trim() }] }));
+            setPromiseTitle('');
+          }}>Adicionar</button>
+        </div>
+        {promises.map(({ promise, plantedTitle, resolvedTitle, scenesWaiting }) => (
+          <div key={promise.id} className="list-row"><div className="row-main">
+            <div className="row-title">{promise.title}</div>
+            <div className="row-desc">
+              {plantedTitle ? `Plantada em ${plantedTitle}` : 'Sem cena de plantio'}
+              {resolvedTitle ? ` · resolvida em ${resolvedTitle}` : scenesWaiting > 10 ? ` · sem recompensa há ${scenesWaiting} cenas` : ' · em aberto'}
+            </div>
+            <div className="goal-row" style={{ marginTop: 8 }}>
+              <select aria-label={`Cena em que ${promise.title} foi plantada`} value={promise.plantedSceneId ?? ''}
+                onChange={(e) => update((proj) => ({ ...proj, promises: (proj.promises ?? []).map((x) => x.id === promise.id ? { ...x, plantedSceneId: e.target.value || undefined } : x) }))}>
+                <option value="">Plantada em…</option>
+                {sceneOptions.map((n) => <option key={n.id} value={n.id}>{n.title}</option>)}
+              </select>
+              <select aria-label={`Cena em que ${promise.title} se resolve`} value={promise.resolvedSceneId ?? ''}
+                onChange={(e) => update((proj) => ({ ...proj, promises: (proj.promises ?? []).map((x) => x.id === promise.id ? { ...x, resolvedSceneId: e.target.value || undefined } : x) }))}>
+                <option value="">Resolve em…</option>
+                {sceneOptions.map((n) => <option key={n.id} value={n.id}>{n.title}</option>)}
+              </select>
+              <button className="btn chip-btn danger" onClick={() => update((proj) => ({
+                ...proj, promises: (proj.promises ?? []).filter((x) => x.id !== promise.id),
+              }))}>Excluir</button>
+            </div>
+          </div></div>
+        ))}
+        <div className="group-label">Cenas sem objetivo</div>
+        <p className="muted small">Objetivo, conflito e desfecho ficam nas opções da cena. Cena sem objetivo costuma ser cena que não anda.</p>
+        {withoutGoal.length === 0
+          ? <p className="muted small">Todas as cenas têm objetivo definido.</p>
+          : withoutGoal.map((item) => (
+            <button key={item.sceneId} className="analysis-sentence-row" onClick={() => goScene(item.sceneId)}>
+              <span className="row-main"><span className="analysis-sentence">{item.title}</span></span>
+              <ChevronRight size={17} strokeWidth={2} aria-hidden="true" />
+            </button>
+          ))}
+      </div>
+    );
+  };
+
+  const renderRelacoes = () => {
+    const map = relationshipMap(p);
+    return (
+      <div className="content-page">
+        {toolBack('Relações e mundo')}
+        <div className="group-label">Mapa de relacionamentos</div>
+        <p className="muted small">Personagens que aparecem juntos nas mesmas cenas (pela ficha ligada ou pelo nome no texto).</p>
+        {map.pairs.length === 0
+          ? <p className="muted small">Nenhum par de personagens juntos ainda. Crie fichas e ligue às cenas.</p>
+          : map.pairs.map((pair) => (
+            <div key={`${pair.a}-${pair.b}`} className="list-row"><div className="row-main">
+              <div className="row-title">{pair.a} × {pair.b}</div>
+              <div className="row-desc">{pair.scenesTogether} cena(s) juntos</div>
+            </div></div>
+          ))}
+        {map.isolated.length > 0 && (
+          <p className="muted small">Sem cenas com outros personagens: {map.isolated.join(', ')}.</p>
+        )}
+        <div className="group-label">Glossário do mundo</div>
+        <p className="muted small">Termos inventados e o que significam, para manter a consistência — e virar apêndice do livro.</p>
+        <div className="goal-row">
+          <input placeholder="Termo" aria-label="Termo do glossário" value={glossaryTerm}
+            onChange={(e) => setGlossaryTerm(e.target.value)} style={{ flex: 1 }} />
+          <input placeholder="Definição" aria-label="Definição do termo" value={glossaryDef}
+            onChange={(e) => setGlossaryDef(e.target.value)} style={{ flex: 2 }} />
+          <button className="btn" disabled={!glossaryTerm.trim()} onClick={() => {
+            update((proj) => ({ ...proj, glossary: [...(proj.glossary ?? []), { id: uid(), term: glossaryTerm.trim(), definition: glossaryDef.trim() }] }));
+            setGlossaryTerm(''); setGlossaryDef('');
+          }}>Adicionar</button>
+        </div>
+        {(p.glossary ?? []).map((term) => (
+          <div key={term.id} className="list-row"><div className="row-main">
+            <div className="row-title">{term.term}</div>
+            {term.definition && <div className="row-desc">{term.definition}</div>}
+          </div>
+            <button className="btn chip-btn danger" onClick={() => update((proj) => ({
+              ...proj, glossary: (proj.glossary ?? []).filter((x) => x.id !== term.id),
+            }))}>Excluir</button>
+          </div>
+        ))}
+        {(p.glossary ?? []).length > 0 && (
+          <button className="btn" style={{ marginTop: 10 }}
+            onClick={() => downloadFile(`${slugify(p.title)}-glossario.md`, glossaryMarkdown(p), 'text/markdown;charset=utf-8')}>
+            <Download size={16} strokeWidth={2} aria-hidden="true" /> Baixar glossário (.md)
+          </button>
+        )}
+        <div className="group-label">Referências de pesquisa</div>
+        <p className="muted small">Links e fontes da pesquisa do livro, guardados junto com ele.</p>
+        <div className="goal-row">
+          <input placeholder="Título da referência" aria-label="Título da referência" value={researchTitle}
+            onChange={(e) => setResearchTitle(e.target.value)} style={{ flex: 1 }} />
+          <input placeholder="https://…" aria-label="Link da referência" value={researchUrl}
+            onChange={(e) => setResearchUrl(e.target.value)} style={{ flex: 1 }} />
+          <button className="btn" disabled={!researchTitle.trim()} onClick={() => {
+            const url = researchUrl.trim();
+            update((proj) => ({ ...proj, research: [...(proj.research ?? []), { id: uid(), title: researchTitle.trim(), url: /^https?:\/\//i.test(url) ? url : '' }] }));
+            setResearchTitle(''); setResearchUrl('');
+          }}>Adicionar</button>
+        </div>
+        {(p.research ?? []).map((ref) => (
+          <div key={ref.id} className="list-row"><div className="row-main">
+            <div className="row-title">{ref.title}</div>
+            {ref.url && <div className="row-desc"><a href={ref.url} target="_blank" rel="noreferrer">{ref.url}</a></div>}
+          </div>
+            <button className="btn chip-btn danger" onClick={() => update((proj) => ({
+              ...proj, research: (proj.research ?? []).filter((x) => x.id !== ref.id),
+            }))}>Excluir</button>
+          </div>
+        ))}
+      </div>
+    );
+  };
+
+  const renderPublicacao = () => {
+    const checks = publishChecklist(p);
+    const done = checks.filter((c) => c.done).length;
+    return (
+      <div className="content-page">
+        {toolBack('Publicação')}
+        <p className="muted small">Lista de verificação antes de publicar ou enviar o livro: {done} de {checks.length} itens prontos.</p>
+        {checks.map((check) => (
+          <div key={check.label} className="list-row">
+            <span className="index-icon" aria-hidden="true">
+              {check.done ? <Check size={18} strokeWidth={2} /> : <Clock size={18} strokeWidth={2} />}
+            </span>
+            <div className="row-main">
+              <div className="row-title">{check.label}</div>
+              {!check.done && <div className="row-desc">{check.hint}</div>}
+            </div>
+          </div>
+        ))}
+        <p className="muted small">Páginas como dedicatória, sumário, sobre o autor e contracapa entram pela Estrutura, em “Nova página do livro”.</p>
+      </div>
+    );
+  };
+
   const renderWritingTool = (view: ToolView): ReactNode => {
     if (view === 'estatisticas') return renderStats();
     if (view === 'sprint') return renderSprint();
@@ -3074,6 +3343,9 @@ function Workspace(props: WorkspaceProps) {
     if (view === 'nomes') return renderNomes();
     if (view === 'prazo') return renderPrazo();
     if (view === 'sinopse') return renderSinopse();
+    if (view === 'planejamento') return renderPlanejamento();
+    if (view === 'relacoes') return renderRelacoes();
+    if (view === 'publicacao') return renderPublicacao();
     return null;
   };
 
@@ -3131,18 +3403,70 @@ function Workspace(props: WorkspaceProps) {
           <span className="sheet-item-label">Marcações de revisão</span>
           <span className="sheet-item-detail">{pendingMarks.length} pendente(s)</span>
         </button>
-        <div className="sheet-section">Cena</div>
-        <label>Status da cena</label>
-        <select value={scene.status === 'final' ? 'pronto' : scene.status} onChange={(e) => setSceneStatus(e.target.value as SceneStatus)}>
-          {STATUS_OPTIONS.map((k) => <option key={k} value={k}>{STATUS_LABELS[k]}</option>)}
-        </select>
-        <label>Linhas narrativas da cena</label>
-        <input defaultValue={(scene.tags ?? []).join(', ')} placeholder="Ex.: romance, mistério, passado"
-          aria-label="Linhas narrativas da cena, separadas por vírgula"
-          onBlur={(e) => update((proj) => ({
-            ...proj,
-            nodes: proj.nodes.map((n) => (n.id === scene.id ? { ...n, tags: parseTags(e.target.value) } : n)),
-          }))} />
+        {scene.type === 'scene' && (
+          <>
+            <div className="sheet-section">Cena</div>
+            <label>Status da cena</label>
+            <select value={scene.status === 'final' ? 'pronto' : scene.status} onChange={(e) => setSceneStatus(e.target.value as SceneStatus)}>
+              {STATUS_OPTIONS.map((k) => <option key={k} value={k}>{STATUS_LABELS[k]}</option>)}
+            </select>
+            <label>Linhas narrativas da cena</label>
+            <input defaultValue={(scene.tags ?? []).join(', ')} placeholder="Ex.: romance, mistério, passado"
+              aria-label="Linhas narrativas da cena, separadas por vírgula"
+              onBlur={(e) => update((proj) => ({
+                ...proj,
+                nodes: proj.nodes.map((n) => (n.id === scene.id ? { ...n, tags: parseTags(e.target.value) } : n)),
+              }))} />
+            <label>Narrador (POV)</label>
+            <input defaultValue={scene.pov ?? ''} placeholder="Quem narra esta cena?"
+              aria-label="Narrador ou ponto de vista da cena" list="pov-options"
+              onBlur={(e) => update((proj) => ({
+                ...proj,
+                nodes: proj.nodes.map((n) => (n.id === scene.id ? { ...n, pov: e.target.value.trim() || undefined } : n)),
+              }))} />
+            <datalist id="pov-options">
+              {p.cards.filter((c) => c.type === 'personagem').map((c) => <option key={c.id} value={c.title} />)}
+            </datalist>
+            <label>Tensão da cena</label>
+            <select value={scene.tension ?? ''} aria-label="Tensão da cena, de 1 a 5"
+              onChange={(e) => update((proj) => ({
+                ...proj,
+                nodes: proj.nodes.map((n) => (n.id === scene.id
+                  ? { ...n, tension: e.target.value ? Number(e.target.value) : undefined } : n)),
+              }))}>
+              <option value="">Não avaliada</option>
+              {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}{n === 1 ? ' — calma' : n === 5 ? ' — clímax' : ''}</option>)}
+            </select>
+            <label>Objetivo da cena</label>
+            <input defaultValue={scene.goal ?? ''} placeholder="O que o personagem quer aqui?"
+              aria-label="Objetivo da cena"
+              onBlur={(e) => update((proj) => ({
+                ...proj,
+                nodes: proj.nodes.map((n) => (n.id === scene.id ? { ...n, goal: e.target.value.trim() || undefined } : n)),
+              }))} />
+            <label>Conflito</label>
+            <input defaultValue={scene.conflict ?? ''} placeholder="O que atrapalha?"
+              aria-label="Conflito da cena"
+              onBlur={(e) => update((proj) => ({
+                ...proj,
+                nodes: proj.nodes.map((n) => (n.id === scene.id ? { ...n, conflict: e.target.value.trim() || undefined } : n)),
+              }))} />
+            <label>Desfecho</label>
+            <input defaultValue={scene.outcome ?? ''} placeholder="Como a cena termina?"
+              aria-label="Desfecho da cena"
+              onBlur={(e) => update((proj) => ({
+                ...proj,
+                nodes: proj.nodes.map((n) => (n.id === scene.id ? { ...n, outcome: e.target.value.trim() || undefined } : n)),
+              }))} />
+            <label>Quando acontece na história</label>
+            <input defaultValue={scene.storyWhen ?? ''} placeholder="Ex.: manhã do terceiro dia"
+              aria-label="Quando a cena acontece na história"
+              onBlur={(e) => update((proj) => ({
+                ...proj,
+                nodes: proj.nodes.map((n) => (n.id === scene.id ? { ...n, storyWhen: e.target.value.trim() || undefined } : n)),
+              }))} />
+          </>
+        )}
         <button className="sheet-item" onClick={() => update((proj) => ({
           ...proj,
           nodes: proj.nodes.map((n) => (n.id === scene.id ? { ...n, startingPoint: !n.startingPoint } : n)),
@@ -3241,9 +3565,13 @@ function Workspace(props: WorkspaceProps) {
               <div className="scene-title" style={{ fontFamily: p.settings.font }}>{scene.title}</div>
               <div style={{ textAlign: 'center' }}>
                 <span className="scene-chip">
-                  <span className={`status-dot ${scene.status}`} aria-hidden="true" />
-                  {STATUS_LABELS[scene.status]}
-                  {scene.startingPoint ? ' · Ponto de partida' : ''}
+                  {scene.type === 'page' ? 'Página do livro' : (
+                    <>
+                      <span className={`status-dot ${scene.status}`} aria-hidden="true" />
+                      {STATUS_LABELS[scene.status]}
+                      {scene.startingPoint ? ' · Ponto de partida' : ''}
+                    </>
+                  )}
                 </span>
               </div>
               {linkedCards.length > 0 && (
@@ -3583,6 +3911,7 @@ function CardsPanel(props: WorkspaceProps & { renderCards: () => ReactNode }) {
 function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; renderReview: () => ReactNode; renderWritingTool: (view: ToolView) => ReactNode; scene?: BookNode }) {
   const { project: p, update, setOverlay, closeOverlay, showToast } = props;
   const [versionName, setVersionName] = useState('');
+  const [diffVersionId, setDiffVersionId] = useState('');
   const [eventQuery, setEventQuery] = useState('');
   const [search, setSearch] = useState('');
   const [replacement, setReplacement] = useState('');
@@ -3603,7 +3932,7 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
 
   if (props.toolView === 'fichas') return <>{props.renderCards()}</>;
   if (props.toolView === 'revisao') return <>{props.renderReview()}</>;
-  if (['estatisticas', 'sprint', 'analise', 'presenca', 'leitura', 'oficina', 'quadro', 'consistencia', 'nomes', 'prazo', 'sinopse'].includes(props.toolView)) {
+  if (['estatisticas', 'sprint', 'analise', 'presenca', 'leitura', 'oficina', 'quadro', 'consistencia', 'nomes', 'prazo', 'sinopse', 'planejamento', 'relacoes', 'publicacao'].includes(props.toolView)) {
     return <>{props.renderWritingTool(props.toolView)}</>;
   }
 
@@ -3859,6 +4188,28 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
             <Upload size={16} strokeWidth={2} aria-hidden="true" /> Importar backup
           </button>
         </div>
+        {diffVersionId && (() => {
+          const version = p.versions.find((v) => v.id === diffVersionId);
+          const current = props.scene;
+          if (!version) return null;
+          if (!current) return <p className="muted small">Abra uma cena no editor para comparar com esta versão.</p>;
+          const oldScene = version.data.nodes.find((n) => n.id === current.id);
+          const parts = wordDiff(
+            oldScene ? htmlToText(oldScene.content) : '',
+            htmlToText(current.content),
+          );
+          return (
+            <div className="diff-box">
+              <div className="group-label">Comparando “{current.title}” com {version.label}</div>
+              <p className="muted small">Texto riscado saiu; texto destacado entrou desde essa versão.</p>
+              <p className="diff-text">
+                {parts.map((part, i) => (
+                  <span key={i} className={`diff-${part.kind}`}>{part.text} </span>
+                ))}
+              </p>
+            </div>
+          );
+        })()}
         {p.versions.length === 0 ? <div className="empty">Nenhuma versão registrada.</div>
           : p.versions.map((v) => (
             <div key={v.id} className="list-row">
@@ -3866,6 +4217,9 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
                 <div className="row-title">{v.label}{versionKind(v) === 'automatica' ? ' · automática' : ''}</div>
                 <div className="row-desc">{formatDateTime(v.createdAt)}{v.summary ? ` — ${v.summary}` : ''}</div>
               </div>
+              <button className="btn chip-btn" onClick={() => setDiffVersionId(diffVersionId === v.id ? '' : v.id)}>
+                <GitCompareArrows size={14} strokeWidth={2} aria-hidden="true" /> Comparar
+              </button>
               <button className="btn chip-btn" onClick={() =>
                 setOverlay(
                   <ConfirmModal title="Restaurar versão"
@@ -4049,6 +4403,8 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
         { key: 'quadro', icon: LayoutGrid, title: 'Quadro de cenas', desc: 'Cartões das cenas e linhas narrativas' },
         { key: 'nomes', icon: Sparkles, title: 'Nomes e entrevista', desc: 'Gerador de nomes e entrevista do personagem' },
         { key: 'prazo', icon: CalendarClock, title: 'Prazo do livro', desc: 'Data para terminar e palavras por dia' },
+        { key: 'planejamento', icon: ListChecks, title: 'Planejamento da história', desc: 'Narrador, tensão, plantios e objetivos' },
+        { key: 'relacoes', icon: Network, title: 'Relações e mundo', desc: 'Personagens juntos, glossário e pesquisa' },
       ],
     },
     {
@@ -4063,6 +4419,7 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
         { key: 'sinopse', icon: FileText, title: 'Sinopse do livro', desc: 'Estrutura com sinopse de cada cena' },
         { key: 'buscar', icon: Search, title: 'Buscar e substituir', desc: 'No texto de todas as cenas' },
         { key: 'versoes', icon: History, title: 'Versões e backup', desc: 'Histórico de versões e backup .scriptor', count: p.versions.length },
+        { key: 'publicacao', icon: Book, title: 'Publicação', desc: 'Lista de verificação antes de publicar' },
         { key: 'exportar', icon: Download, title: 'Exportar', desc: 'PDF, EPUB, DOCX, HTML e mais' },
       ],
     },

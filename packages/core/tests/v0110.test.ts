@@ -118,11 +118,11 @@ describe('0.11.0 — layouts iniciais', () => {
 
   it('select de layout ao criar o livro', () => {
     expect(app).toContain('Layout inicial');
-    expect(app).toContain('id="nb-layout"');
+    expect(app).toContain('layout-grid'); // 0.12.0: prévia visual dos layouts
     expect(app).toContain('BOOK_LAYOUTS.map');
   });
 
-  it('versão 0.11.0', () => {
-    expect(APP_VERSION).toBe('0.11.0');
+  it('versão atual acompanha o lançamento', () => {
+    expect(APP_VERSION).toMatch(/^0\.\d+\.\d+$/);
   });
 });

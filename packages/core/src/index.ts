@@ -11,3 +11,5 @@ export * from './review';
 export * from './genres';
 export * from './layouts';
 export * from './reading-position';
+export * from './pages';
+export * from './extras';

@@ -54,6 +54,7 @@ export function resolveLastScene(
   nodes: BookNode[],
   savedSceneId: string | undefined,
 ): BookNode | undefined {
-  const scenes = orderedNodes(nodes).filter((n) => n.type === 'scene');
-  return scenes.find((n) => n.id === savedSceneId) ?? scenes[0];
+  const editable = orderedNodes(nodes).filter((n) => n.type === 'scene' || n.type === 'page');
+  return editable.find((n) => n.id === savedSceneId)
+    ?? editable.find((n) => n.type === 'scene') ?? editable[0];
 }

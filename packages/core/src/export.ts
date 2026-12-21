@@ -2,6 +2,7 @@ import JSZip from 'jszip';
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import type { BookNode, Project } from './types';
 import { decodeEntities, escapeHtml, orderedNodes } from './text';
+import { tocHtml } from './pages';
 
 /** Texto seguro para a fonte padrão do PDF (WinAnsi): símbolos
  *  comuns são mapeados e o restante (emoji, CJK…) é removido em
@@ -104,7 +105,14 @@ export function bookSections(project: Project): Section[] {
   const sections: Section[] = [];
   let current: Section | null = null;
   for (const node of ordered) {
-    if (node.type === 'part' || node.type === 'chapter') {
+    if (node.type === 'page') {
+      // Página do livro (dedicatória, sumário, sobre o autor…):
+      // seção própria, na posição da estrutura. O sumário sai
+      // gerado da estrutura, sempre atualizado.
+      const page = node.pageKind === 'sumario' ? { ...node, content: tocHtml(project) } : node;
+      current = { node: page, scenes: [page] };
+      sections.push(current);
+    } else if (node.type === 'part' || node.type === 'chapter') {
       current = { node, scenes: [] };
       sections.push(current);
     } else {

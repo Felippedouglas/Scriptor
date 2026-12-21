@@ -221,7 +221,7 @@ export function outlineDocument(p: Project): { txt: string; markdown: string } {
   const md: string[] = [`# ${p.title}`, p.author ? `*${p.author}*` : '', ''].filter(Boolean);
   for (const node of orderedNodes(p.nodes)) {
     if (node.type === 'part') { txt.push('', node.title.toUpperCase()); md.push('', `## ${node.title}`); }
-    else if (node.type === 'chapter') { txt.push('', node.title); md.push('', `### ${node.title}`); }
+    else if (node.type === 'chapter' || node.type === 'page') { txt.push('', node.title); md.push('', `### ${node.title}`); }
     else {
       const card = cards.get(node.id);
       const line = `- ${node.title} (${card?.words ?? 0} palavras${card?.tags.length ? `; ${card.tags.join(', ')}` : ''})`;
