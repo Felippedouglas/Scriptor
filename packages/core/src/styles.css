@@ -1635,3 +1635,23 @@ input[type='checkbox'] { min-height: 0; padding: 0; }
   .settings-main .settings-group { padding: 8px 14px 12px; border-radius: 18px; }
   .settings-main .settings-group .list-row { padding: 13px 6px; }
 }
+
+/* ===== 0.12.3: Configurações simples, sem grade nem dicas =====
+   Pedido de Felipe: nada de painel Detalhes ao passar o mouse e
+   nada de grade — as seções ficam uma abaixo da outra, em largura
+   confortável de leitura, no PC e no celular. A descrição curta
+   de cada opção continua visível na própria linha. */
+.settings-page { max-width: 860px; }
+.settings-main {
+  display: flex; flex-direction: column;
+  gap: 20px; align-items: stretch;
+}
+.settings-main .settings-group {
+  display: flex; flex-direction: column; margin-top: 0;
+  padding: 12px 20px 16px; border-radius: 20px;
+}
+.settings-main .settings-group > .list-row { flex: none; }
+@media (max-width: 560px) {
+  .settings-main { gap: 16px; }
+  .settings-main .settings-group { padding: 8px 14px 12px; border-radius: 18px; }
+}

@@ -85,8 +85,8 @@ describe('0.8.1 — seção Conta e Google Drive', () => {
   });
 
   it('botões Baixar/Enviar todos e Sair vermelho no fim da seção', () => {
-    expect(app).toContain("'Baixar todos os livros'");
-    expect(app).toContain("'Enviar todos os livros'");
+    expect(app).toContain('aria-label="Baixar todos os livros do Google Drive"');
+    expect(app).toContain('aria-label="Enviar todos os livros para o Google Drive"'); // título da dica removido na 0.12.3
     expect(app).toContain("transferDrive('download')");
     expect(app).toContain("transferDrive('upload')");
     expect(app).toContain('className="btn danger-ghost"');

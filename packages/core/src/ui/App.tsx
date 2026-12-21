@@ -194,14 +194,12 @@ function NewBookModal({ onClose, onCreate }: {
       <input id="nb-author" value={author} onChange={(e) => setAuthor(e.target.value)} />
       <label>Tipo de escrita</label>
       <p className="muted small" style={{ margin: '0 0 8px' }}>
-        Escolha um ou mais gêneros. O gênero só identifica o livro — as
-        ferramentas são as mesmas para todos — e dá para mudar depois,
-        em Ferramentas → Livro.
+        Escolha um ou mais gêneros.
       </p>
       <GenrePicker value={genres} onChange={setGenres} />
       <label>Layout inicial</label>
       <p className="muted small" style={{ margin: '0 0 8px' }}>
-        Veja como o livro começa em cada modelo. Dá para mudar tudo depois.
+        Escolha como o livro começa.
       </p>
       <div className="layout-grid" role="radiogroup" aria-label="Layout inicial">
         {BOOK_LAYOUTS.map((l) => (
@@ -347,7 +345,6 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   const [focusMode, setFocusMode] = useState(false);
   /* Configurações (0.8.2): opção sob o mouse/foco alimenta o painel
      de detalhes à direita no PC. */
-  const [settingsDetail, setSettingsDetail] = useState<{ title: string; body: string } | null>(null);
   const [showTutorial, setShowTutorial] = useState(() => !state.tutorialSeen);
   const closeTutorial = (remember: boolean) => {
     setShowTutorial(false);
@@ -638,8 +635,8 @@ export function App({ storage }: { storage?: StorageAdapter }) {
           <>
             <p className="muted">
               {updateInfo.platform === 'web' || !updateInfo.downloadUrl
-                ? 'Uma nova versão do Scriptor está disponível. Atualizar agora recarrega a página com a versão nova; os livros salvos não são apagados.'
-                : 'Uma nova versão do Scriptor está disponível. Baixar agora? O download acontece dentro do aplicativo e a instalação só começa depois da sua confirmação.'}
+                ? 'Uma nova versão do Scriptor está disponível. Atualizar agora recarrega a página.'
+                : 'Uma nova versão do Scriptor está disponível. Baixar agora?'}
             </p>
             <div className="modal-actions">
               <button className="btn" onClick={dismissUpdate}>Agora não</button>
@@ -776,7 +773,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
       <Modal title="Versões diferentes" onClose={closeOverlay}>
         <p className="muted">
           "{first.project.title}" foi alterado neste aparelho e no Google Drive.
-          Nenhuma versão foi sobrescrita. Escolha o que manter:
+          Escolha qual versão manter:
         </p>
         <div className="drive-conflict-actions">
           <button className="btn" onClick={() => { next(); void resolveDriveConflict(first, 'local'); }}>
@@ -1206,16 +1203,11 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   /* ---------------- Configurações e conta ---------------- */
 
   const renderSettings = () => {
-    /* Configurações em grade equilibrada: quatro cartões por categoria
-       à esquerda e, no PC, painel de detalhes à direita que acompanha
-       a opção sob o mouse ou com foco. No celular os cartões empilham
-       e a descrição curta de cada opção continua visível na linha. */
-    const detail = (title: string, body: string) => ({
-      onMouseEnter: () => setSettingsDetail({ title, body }),
-      onFocus: () => setSettingsDetail({ title, body }),
-    });
-    const row = (icon: ReactNode, title: string, desc: string, action: ReactNode, detailBody: string) => (
-      <div className="list-row settings-row" {...detail(title, detailBody)}>
+    /* Configurações simples (0.12.3): seções empilhadas uma abaixo
+       da outra, sem grade e sem painel de dicas ao passar o mouse;
+       a descrição curta de cada opção fica visível na própria linha. */
+    const row = (icon: ReactNode, title: string, desc: string, action: ReactNode) => (
+      <div className="list-row settings-row">
         <span className="index-icon" aria-hidden="true">{icon}</span>
         <div className="row-main">
           <div className="row-title">{title}</div>
@@ -1231,9 +1223,6 @@ export function App({ storage }: { storage?: StorageAdapter }) {
       </label>
     );
     const connected = driveConnected || drivePrefs.connected;
-    /* 0.9.0: o painel de detalhes só aparece com o mouse (ou foco)
-       sobre uma opção; sem hover, some e a grade usa a tela. */
-    const shownDetail = settingsDetail;
     return (
       <div className="page settings-page" key="settings">
         <div className="back-row">
@@ -1244,17 +1233,14 @@ export function App({ storage }: { storage?: StorageAdapter }) {
           <h1 style={{ fontSize: 26 }}>Configurações</h1>
         </div>
 
-        <div className="settings-layout" onMouseLeave={() => setSettingsDetail(null)}>
-          <div className="settings-main">
+        <div className="settings-main">
             {/* Conta e Drive enxugado (0.8.2): cabeçalho da conta com
                 Sair, Sincronizar como ação principal e Baixar/Enviar/
                 Escolher como três ações compactas; os interruptores de
                 sincronização moram no mesmo cartão, sem seção própria. */}
             <section className="settings-group settings-drive" aria-label="Conta e Google Drive" id="config-drive">
               <div className="group-label">Conta e Google Drive</div>
-              <div className="settings-account"
-                {...detail(driveAccount?.name ?? 'Google Drive',
-                  'É a conta onde os backups dos seus livros ficam guardados no Google Drive. Só os arquivos que o Scriptor cria na pasta Scriptor são acessados — o resto do seu Drive não é tocado. Mesmo sem internet, os livros continuam salvos neste aparelho.')}>
+              <div className="settings-account">
                 <AccountAvatar picture={driveAccount?.picture} />
                 <div className="row-main">
                   <div className="row-title">{driveAccount?.name ?? 'Google Drive'}</div>
@@ -1281,7 +1267,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                         aria-label="Sair do Google Drive"
                         onClick={() => setOverlay(
                           <ConfirmModal title="Sair do Google Drive"
-                            message="A conta será desconectada neste aparelho. Os livros continuam neste aparelho e no Google Drive; para sincronizar de novo, basta conectar outra vez."
+                            message="Desconectar a conta neste aparelho? Para sincronizar de novo, conecte outra vez."
                             confirmLabel="Sair" danger onClose={closeOverlay}
                             onConfirm={disconnectDrive} />,
                         )}>
@@ -1302,8 +1288,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                 </button>
               )}
               <button className="btn primary settings-sync-main" disabled={!driveClientId || driveSyncingUi}
-                {...detail('Sincronizar agora',
-                  'Deixa este aparelho e o Google Drive com os mesmos livros: envia o que você escreveu aqui e traz o que foi escrito em outro aparelho. Se o mesmo livro mudou nos dois lugares, você escolhe qual versão manter — nada é apagado sem perguntar.')}
+
                 onClick={() => void syncDrive({ connect: true })}>
                 <RefreshCw size={17} strokeWidth={2} aria-hidden="true" />
                 {driveActionUi === 'sync' ? 'Sincronizando…' : 'Sincronizar agora'}
@@ -1312,8 +1297,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
               <div className="settings-drive-actions">
                 <button className="settings-tile" aria-label="Baixar todos os livros do Google Drive"
                   disabled={!driveClientId || driveSyncingUi}
-                  {...detail('Baixar todos os livros',
-                    'Só baixa: traz todos os livros salvos no Drive sem enviar nada deste aparelho. Útil ao trocar de aparelho ou recuperar uma versão. Se a cópia deste aparelho estiver mais nova ou os dois lados tiverem mudado, pergunta antes de substituir.')}
+
                   onClick={() => void transferDrive('download')}>
                   <CloudDownload size={20} strokeWidth={2} aria-hidden="true" />
                   <span>{driveActionUi === 'download' ? 'Baixando…' : 'Baixar todos'}</span>
@@ -1321,16 +1305,14 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                 </button>
                 <button className="settings-tile" aria-label="Enviar todos os livros para o Google Drive"
                   disabled={!driveClientId || driveSyncingUi}
-                  {...detail('Enviar todos os livros',
-                    'Só envia: manda todos os livros deste aparelho para o Drive sem baixar nada. Útil como cópia de segurança antes de trocar de aparelho. Se o Drive tiver uma versão mais nova de algum livro, pergunta antes de substituir.')}
+
                   onClick={() => void transferDrive('upload')}>
                   <CloudUpload size={20} strokeWidth={2} aria-hidden="true" />
                   <span>{driveActionUi === 'upload' ? 'Enviando…' : 'Enviar todos'}</span>
                   <small>Aparelho → Drive</small>
                 </button>
                 <button className="settings-tile" aria-label="Escolher livros do Google Drive para importar"
-                  {...detail('Importar do Drive',
-                    'Mostra os livros salvos no Drive para trazer só os escolhidos à biblioteca, um a um ou todos. Diferente de Baixar todos, aqui nada entra sem a escolha explícita de cada livro.')}
+
                   onClick={openDriveImport}>
                   <BookOpen size={20} strokeWidth={2} aria-hidden="true" />
                   <span>Importar</span>
@@ -1339,45 +1321,38 @@ export function App({ storage }: { storage?: StorageAdapter }) {
               </div>
 
               <p className="muted small">
-                A conta fica conectada neste aparelho e a sessão se renova sozinha
-                quando o Google permite; de vez em quando ele pede confirmação,
-                e nenhuma senha fica guardada no Scriptor.
+                A sessão se renova sozinha quando o Google permite; de vez
+                em quando ele pede confirmação.
               </p>
               {row(<RefreshCw size={19} strokeWidth={2} />, 'Sincronização automática',
                 'Ao conectar e, se ligada, também após salvar.',
-                toggle(drivePrefs.autoSync, (v) => setDrivePrefs((d) => ({ ...d, autoSync: v })), 'Sincronização automática'),
-                'Ligada, o Scriptor envia suas alterações ao Drive sozinho depois de salvar, e você não precisa lembrar de sincronizar. Desligada, a sincronização só acontece quando você toca em Sincronizar agora.')}
+                toggle(drivePrefs.autoSync, (v) => setDrivePrefs((d) => ({ ...d, autoSync: v })), 'Sincronização automática'))}
               {row(<Save size={19} strokeWidth={2} />, 'Salvar backup no Drive ao sincronizar',
                 'Envia os livros deste aparelho durante a sincronização.',
-                toggle(drivePrefs.saveToDrive, (v) => setDrivePrefs((d) => ({ ...d, saveToDrive: v })), 'Salvar backup no Drive ao sincronizar'),
-                'Ligado, sincronizar também manda os livros deste aparelho para o Drive, como cópia de segurança. Desligado, sincronizar só traz o que está no Drive — útil se este aparelho não deve alterar a cópia guardada.')}
+                toggle(drivePrefs.saveToDrive, (v) => setDrivePrefs((d) => ({ ...d, saveToDrive: v })), 'Salvar backup no Drive ao sincronizar'))}
             </section>
 
             <section className="settings-group settings-library" aria-label="Biblioteca" id="config-biblioteca">
                 <div className="group-label">Biblioteca</div>
                 {row(<Upload size={19} strokeWidth={2} />, 'Importar manuscrito', 'Arquivo de texto ou Markdown.',
-                  <button className="btn" onClick={() => pickFile('.txt,.md,.markdown,text/plain,text/markdown', importManuscriptFile)}>Importar</button>,
-                  'Transforma um arquivo de texto ou Markdown num livro novo, já dividido em capítulos e cenas pelos títulos do texto. O arquivo original fica como está.')}
+                  <button className="btn" onClick={() => pickFile('.txt,.md,.markdown,text/plain,text/markdown', importManuscriptFile)}>Importar</button>)}
                 {row(<History size={19} strokeWidth={2} />, 'Importar backup', 'Arquivo .scriptor (ou .json antigo) de um livro.',
-                  <button className="btn" onClick={() => pickFile('.scriptor,.json,application/json', importBackupFile)}>Importar</button>,
-                  'Traz de volta um livro guardado num arquivo .scriptor: texto, capítulos, fichas, linha do tempo, capa e histórico de versões. Ele entra como um livro novo, sem apagar nem substituir os que já estão na biblioteca. Arquivos .json de versões antigas também funcionam.')}
+                  <button className="btn" onClick={() => pickFile('.scriptor,.json,application/json', importBackupFile)}>Importar</button>)}
                 {row(<Trash2 size={19} strokeWidth={2} />, 'Lixeira',
                   `${state.projects.filter((x) => x.deletedAt).length} livro(s) excluído(s).`,
-                  <button className="btn" onClick={() => setView({ kind: 'projectTrash' })}>Abrir</button>,
-                  'Livros que você excluiu ficam guardados aqui e podem voltar para a biblioteca. Eles só somem de vez quando você limpa a lixeira.')}
+                  <button className="btn" onClick={() => setView({ kind: 'projectTrash' })}>Abrir</button>)}
               </section>
 
             <section className="settings-group settings-appearance" aria-label="Aparência e escrita" id="config-aparencia">
               <div className="group-label">Aparência e escrita</div>
-                <div className="list-row settings-row settings-row-stacked"
-                  {...detail('Tema', 'Escolha a aparência que cansa menos a vista: escuro para escrever à noite, claro para ambientes bem iluminados. A escolha vale para todo o aplicativo e fica salva neste aparelho.')}>
+                <div className="list-row settings-row settings-row-stacked">
                   <div className="settings-row-head">
                     <span className="index-icon" aria-hidden="true">
                       {state.theme === 'dark' ? <Moon size={19} strokeWidth={2} /> : <Sun size={19} strokeWidth={2} />}
                     </span>
                     <div className="row-main">
                       <div className="row-title">Tema</div>
-                      <div className="row-desc">Tema atual: {state.theme === 'dark' ? 'escuro' : 'claro'}.</div>
+                      <div className="row-desc">Claro ou escuro.</div>
                     </div>
                   </div>
                   <div className="segmented" role="group" aria-label="Tema">
@@ -1387,8 +1362,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                       onClick={() => setState((st) => ({ ...st, theme: 'dark' }))}>Escuro</button>
                   </div>
                 </div>
-                <div className="list-row settings-row settings-row-stacked"
-                  {...detail('Largura da coluna de escrita', 'Deixa a coluna do texto mais estreita ou mais larga no editor. Coluna estreita ajuda a concentrar e revisar linha a linha; larga aproveita telas grandes. Não muda o livro nem a exportação.')}>
+                <div className="list-row settings-row settings-row-stacked">
                   <div className="settings-row-head">
                     <span className="index-icon" aria-hidden="true"><PenLine size={19} strokeWidth={2} /></span>
                     <div className="row-main">
@@ -1404,8 +1378,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                     ))}
                   </div>
                 </div>
-                <div className="list-row settings-row settings-row-stacked"
-                  {...detail('Versões automáticas', 'Quando você para de escrever por esse tempo e o livro mudou, o Scriptor guarda uma versão no histórico, com o resumo do que mudou. Dá para voltar a qualquer versão em Ferramentas, Versões e backup. As versões vão junto no backup e no Drive.')}>
+                <div className="list-row settings-row settings-row-stacked">
                   <div className="settings-row-head">
                     <span className="index-icon" aria-hidden="true"><History size={19} strokeWidth={2} /></span>
                     <div className="row-main">
@@ -1423,26 +1396,23 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                 </div>
                 {row(<Save size={19} strokeWidth={2} />, 'Lembrete de backup',
                   'Avisar se passar uma semana sem backup.',
-                  toggle(appPrefs.backupReminder, (v) => setAppPrefs((x) => ({ ...x, backupReminder: v })), 'Lembrete de backup'),
-                  'Se passar uma semana sem sincronizar com o Drive, o Scriptor lembra você ao abrir, para o livro não ficar só neste aparelho.')}
+                  toggle(appPrefs.backupReminder, (v) => setAppPrefs((x) => ({ ...x, backupReminder: v })), 'Lembrete de backup'))}
             </section>
 
             <section className="settings-group settings-about" aria-label="Sobre o app" id="config-sobre">
               <div className="group-label">Sobre o app</div>
-              <div className="list-row settings-row"
-                  {...detail('Scriptor', `Você está usando a versão ${APP_VERSION}. Seus livros ficam salvos neste aparelho; conectar o Google Drive é opcional e serve para ter uma cópia de segurança e escrever em outro aparelho.`)}>
+              <div className="list-row settings-row">
                   <img className="settings-logo" src={LOGO_DATA_URL} alt="Logo do Scriptor" />
                   <div className="row-main">
                     <div className="row-title">Scriptor</div>
                     <div className="row-desc">Versão {APP_VERSION}</div>
                   </div>
                 </div>
-                <div className="list-row settings-row settings-update-row"
-                  {...detail('Atualizações', 'Veja se já saiu uma versão mais nova do Scriptor, com correções e ferramentas novas. Se houver, você decide se baixa agora; seus livros não são apagados na atualização.')}>
+                <div className="list-row settings-row settings-update-row">
                   <span className="index-icon" aria-hidden="true"><Info size={19} strokeWidth={2} /></span>
                   <div className="row-main">
                     <div className="row-title">Atualizações</div>
-                    <div className="row-desc">Versão {APP_VERSION} instalada. Verifique se há uma mais nova.</div>
+                    <div className="row-desc">Verifique se há uma versão mais nova.</div>
                   </div>
                   <button className="btn" aria-label="Verificar atualizações" disabled={checkingUpdate} onClick={() => void checkUpdateManually()}>
                     {checkingUpdate
@@ -1452,22 +1422,10 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                 </div>
                 {row(<BookOpen size={19} strokeWidth={2} />, 'Tutorial',
                   'Rever as principais ferramentas do aplicativo.',
-                  <button className="btn" onClick={() => setShowTutorial(true)}>Ver tutorial</button>,
-                  'Um passeio rápido pelas principais ferramentas: biblioteca, estrutura, editor, fichas, revisão, exportação e backup. Bom para relembrar onde fica cada coisa.')}
+                  <button className="btn" onClick={() => setShowTutorial(true)}>Ver tutorial</button>)}
             </section>
           </div>
 
-          <aside className={`settings-detail${shownDetail ? ' visible' : ''}`} aria-live="polite" aria-hidden={!shownDetail}>
-            {shownDetail && (
-              <div className="settings-detail-card" key={shownDetail.title}>
-                <div className="group-label">Detalhes</div>
-                <h2>{shownDetail.title}</h2>
-                <p>{shownDetail.body}</p>
-                <p className="settings-detail-hint">Passe o mouse sobre outra opção para ver os detalhes dela.</p>
-              </div>
-            )}
-          </aside>
-        </div>
       </div>
     );
   };
@@ -2206,8 +2164,7 @@ function Workspace(props: WorkspaceProps) {
           <span className="count-badge">{pendingMarks.length}</span>
         </div>
         <p className="muted small review-intro">
-          Selecione um trecho no editor e toque em “Marcar para revisão”. As marcações ficam
-          destacadas no texto e salvas no livro, no backup e na sincronização.
+          Selecione um trecho no editor e toque em “Marcar para revisão”.
         </p>
         {pendingMarks.length > 0 && (
           <div className="review-nav">
@@ -2686,8 +2643,7 @@ function Workspace(props: WorkspaceProps) {
       <div className="content-page">
         {toolBack('Sprint de escrita')}
         <p className="muted small">
-          Sessão cronometrada com meta de palavras. Ao iniciar, o editor abre e a
-          faixa do sprint acompanha o tempo e o progresso enquanto escreve.
+          Sessão cronometrada com meta de palavras.
         </p>
         {!sprint ? (
           <>
@@ -2854,8 +2810,7 @@ function Workspace(props: WorkspaceProps) {
       <div className="content-page">
         {toolBack('Presença na história')}
         <p className="muted small">
-          Em quais cenas cada personagem e local aparece, pelas fichas vinculadas
-          e pelas menções ao nome no texto.
+          Em quais cenas cada personagem e local aparece.
         </p>
         {entries.length === 0 ? (
           <div className="empty">Crie fichas de personagens e locais para ver o mapa de presença.</div>
@@ -2907,7 +2862,7 @@ function Workspace(props: WorkspaceProps) {
       <div className="content-page">
         {toolBack('Leitura em voz alta')}
         <p className="muted small">
-          Ouça a cena atual com a voz do aparelho para revisar pelo ouvido.
+          Ouça a cena atual para revisar pelo ouvido.
           {scene ? ` Cena: ${scene.title}.` : ''}
         </p>
         {!supported ? (
@@ -3049,7 +3004,7 @@ function Workspace(props: WorkspaceProps) {
     return (
       <div className="content-page">
         {toolBack('Quadro de cenas')}
-        <p className="muted small">Todas as cenas em cartões, com sinopse (nota da cena ou começo do texto), status e tamanho. Toque para abrir.</p>
+        <p className="muted small">Toque num cartão para abrir a cena.</p>
         <div className="index-grid">
           {cards.map((c) => (
             <button key={c.sceneId} className="index-card" onClick={() => goScene(c.sceneId)}>
@@ -3066,7 +3021,7 @@ function Workspace(props: WorkspaceProps) {
           ))}
         </div>
         <div className="group-label">Linhas narrativas</div>
-        <p className="muted small">Marque cenas com etiquetas nas opções da cena no editor (ex.: romance, mistério, passado) para acompanhar cada linha da história.</p>
+        <p className="muted small">Etiquete as cenas nas opções da cena no editor (ex.: romance, mistério, passado).</p>
         {threads.length === 0
           ? <p className="muted small">Nenhuma cena etiquetada ainda.</p>
           : threads.map((t) => (
@@ -3147,7 +3102,7 @@ function Workspace(props: WorkspaceProps) {
         </div>
         <p className="muted small">Toque num nome para criar a ficha dele.</p>
         <div className="group-label">Entrevista do personagem</div>
-        <p className="muted small">Perguntas para conhecer o personagem antes de escrever. Escolha a ficha e as perguntas entram nela para responder.</p>
+        <p className="muted small">Escolha a ficha e as perguntas entram nela para responder.</p>
         {characters.length === 0
           ? <p className="muted small">Crie uma ficha de personagem primeiro.</p>
           : (
@@ -3180,7 +3135,7 @@ function Workspace(props: WorkspaceProps) {
     return (
       <div className="content-page">
         {toolBack('Prazo do livro')}
-        <p className="muted small">Escolha a data para terminar e veja quantas palavras por dia faltam, pela meta total do livro (Oficina do texto).</p>
+        <p className="muted small">Escolha a data para terminar e veja quantas palavras por dia faltam.</p>
         <div className="goal-row">
           <input type="date" aria-label="Data para terminar o livro" value={deadline}
             onChange={(e) => update((proj) => ({ ...proj, settings: { ...proj.settings, deadline: e.target.value || undefined } }))} />
@@ -3207,7 +3162,7 @@ function Workspace(props: WorkspaceProps) {
     return (
       <div className="content-page">
         {toolBack('Sinopse do livro')}
-        <p className="muted small">A estrutura inteira com a sinopse de cada cena, para apresentar o livro ou rever o arco de uma vez.</p>
+        <p className="muted small">Estrutura e sinopse de cada cena, para baixar em .txt ou .md.</p>
         <div className="goal-row">
           <button className="btn" onClick={() => downloadFile(`${slugify(p.title)}-sinopse.txt`, doc.txt, 'text/plain;charset=utf-8')}>Baixar .txt</button>
           <button className="btn" onClick={() => downloadFile(`${slugify(p.title)}-sinopse.md`, doc.markdown, 'text/markdown;charset=utf-8')}>Baixar .md</button>
@@ -3295,7 +3250,7 @@ function Workspace(props: WorkspaceProps) {
           </div></div>
         ))}
         <div className="group-label">Cenas sem objetivo</div>
-        <p className="muted small">Objetivo, conflito e desfecho ficam nas opções da cena. Cena sem objetivo costuma ser cena que não anda.</p>
+        <p className="muted small">Defina objetivo, conflito e desfecho nas opções da cena.</p>
         {withoutGoal.length === 0
           ? <p className="muted small">Todas as cenas têm objetivo definido.</p>
           : withoutGoal.map((item) => (
@@ -3327,7 +3282,7 @@ function Workspace(props: WorkspaceProps) {
           <p className="muted small">Sem cenas com outros personagens: {map.isolated.join(', ')}.</p>
         )}
         <div className="group-label">Glossário do mundo</div>
-        <p className="muted small">Termos inventados e o que significam, para manter a consistência — e virar apêndice do livro.</p>
+        <p className="muted small">Termos inventados e o que significam.</p>
         <div className="goal-row">
           <input placeholder="Termo" aria-label="Termo do glossário" value={glossaryTerm}
             onChange={(e) => setGlossaryTerm(e.target.value)} style={{ flex: 1 }} />
@@ -3387,7 +3342,7 @@ function Workspace(props: WorkspaceProps) {
     return (
       <div className="content-page">
         {toolBack('Publicação')}
-        <p className="muted small">Lista de verificação antes de publicar ou enviar o livro: {done} de {checks.length} itens prontos.</p>
+        <p className="muted small">{done} de {checks.length} itens prontos.</p>
         {checks.map((check) => (
           <div key={check.label} className="list-row">
             <span className="index-icon" aria-hidden="true">
@@ -4035,11 +3990,6 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
         <label>Autor</label>
         <input value={p.author} onChange={(e) => update((proj) => ({ ...proj, author: e.target.value }))} />
         <label>Tipo de escrita</label>
-        <p className="muted small" style={{ margin: '0 0 8px' }}>
-          Um ou mais gêneros. Só identifica o livro e dá os nomes usados
-          ao criar itens novos — as ferramentas são as mesmas para todos
-          os gêneros, e mudar não apaga nem altera o texto.
-        </p>
         <GenrePicker value={normalizeGenres(p.genres)}
           onChange={(genres) => update((proj) => ({ ...proj, genres }))} />
         <label>Fonte do livro</label>
@@ -4240,7 +4190,7 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
             )}
           </div>
         </div>
-        <p className="muted small">O livro salva sozinho neste aparelho. Versões automáticas guardam o histórico quando a escrita pausa; você também pode guardar uma versão com nome. Restaurar volta o livro àquele momento, e o histórico vai junto no backup e no Drive.</p>
+        <p className="muted small">Versões automáticas guardam o histórico quando a escrita pausa. Você também pode guardar uma versão com nome.</p>
         <div className="version-save-row">
           <input placeholder="Nome da versão (opcional)" aria-label="Nome da versão"
             value={versionName} onChange={(e) => setVersionName(e.target.value)} />
@@ -4296,7 +4246,7 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
               <button className="btn chip-btn" onClick={() =>
                 setOverlay(
                   <ConfirmModal title="Restaurar versão"
-                    message="O livro volta ao estado desta versão. O estado atual continua no salvamento automático até a restauração."
+                    message="O livro volta ao estado desta versão."
                     confirmLabel="Restaurar" onClose={closeOverlay}
                     onConfirm={() => {
                       update((proj) => ({ ...structuredClone(v.data), versions: proj.versions, deletedAt: null }));

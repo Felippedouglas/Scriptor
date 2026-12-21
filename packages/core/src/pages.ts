@@ -30,7 +30,7 @@ export const BOOK_PAGES: BookPageKind[] = [
   { id: 'prefacio', label: 'Prefácio', hint: 'Apresentação do livro, do autor ou de outra pessoa.', position: 'inicio' },
   { id: 'agradecimentos', label: 'Agradecimentos', hint: 'Quem ajudou o livro a existir.', position: 'fim' },
   { id: 'sobre-o-autor', label: 'Sobre o autor', hint: 'Apresentação de quem escreveu: quem é, o que já fez.', position: 'fim' },
-  { id: 'contracapa', label: 'Contracapa', hint: 'O texto que vende o livro: gancho da história, sem entregar o final.', position: 'fim' },
+  { id: 'contracapa', label: 'Contracapa', hint: 'Texto da quarta capa: gancho da história, sem entregar o final.', position: 'fim' },
 ];
 
 const BY_ID = new Map(BOOK_PAGES.map((p) => [p.id, p]));

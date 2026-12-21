@@ -66,7 +66,9 @@ describe('0.11.0 — ferramentas iguais para todos os gêneros', () => {
 
   it('gênero continua escolhível ao criar e ao alterar', () => {
     expect(app.match(/<GenrePicker/g)).toHaveLength(2);
-    expect(app).toContain('as ferramentas são as mesmas para todos');
+    // Texto de bastidor removido na 0.12.3: só a instrução curta.
+    expect(app).toContain('Escolha um ou mais gêneros.');
+    expect(app).not.toContain('as ferramentas são as mesmas para todos');
   });
 });
 

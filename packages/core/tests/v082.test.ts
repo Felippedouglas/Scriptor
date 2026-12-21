@@ -36,14 +36,11 @@ describe('0.8.2 — Análise de texto compacta', () => {
   });
 });
 
-describe('0.8.2 — Configurações modernas com detalhes à direita', () => {
-  it('grade de cartões e painel de detalhes alimentado por hover/foco', () => {
-    expect(app).toContain('settings-layout');
-    expect(app).toContain('settings-detail');
-    expect(app).toContain('onMouseEnter: () => setSettingsDetail({ title, body })');
-    expect(app).toContain('onFocus: () => setSettingsDetail({ title, body })');
-    expect(css).toContain('grid-template-columns: minmax(0, 1fr) 330px');
-    expect(css).toContain('.settings-detail { display: none; }');
+describe('0.8.2 — Configurações modernas (detalhes removidos na 0.12.3)', () => {
+  it('sem painel de dicas ao passar o mouse (0.12.3)', () => {
+    expect(app).not.toContain('settings-layout');
+    expect(app).not.toContain('settings-detail');
+    expect(app).not.toContain('setSettingsDetail');
   });
 
   it('Drive enxugado: sincronizar principal, três ações compactas, interruptores no cartão', () => {

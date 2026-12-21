@@ -16,8 +16,8 @@ describe('0.12.2 — login do Drive cancelável', () => {
     vi.useRealTimers();
   });
 
-  it('versão 0.12.2', () => {
-    expect(APP_VERSION).toBe('0.12.2');
+  it('versão atual', () => {
+    expect(APP_VERSION).toBe('0.12.3');
   });
 
   it('cancelar destrava um login nativo que nunca responde', async () => {
@@ -100,8 +100,8 @@ describe('0.12.2 — login do Drive cancelável', () => {
     expect(appSource).toContain('Cancelar espera');
     expect(appSource).toContain('Login cancelado: o livro não foi excluído');
     expect(appSource).toContain('Cancelar espera do login');
-    expect(appSource).toContain('a sessão se renova sozinha');
-    expect(appSource).toContain('nenhuma senha');
+    expect(appSource).toContain('A sessão se renova sozinha');
+    expect(appSource).not.toContain('nenhuma senha'); // bastidor removido na 0.12.3
   });
 
   it('desktop: comando de cancelar, limite de 120s e conta indicada', () => {
