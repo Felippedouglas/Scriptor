@@ -8,11 +8,11 @@ name: Scriptor CI, Release e Pages
 permissions:
   contents: read
 concurrency:
-  group: release-v0.11.0
+  group: release-v0.12.0
   cancel-in-progress: false
 env:
   VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
-  SCRIPTOR_VERSION: '0.11.0'
+  SCRIPTOR_VERSION: '0.12.0'
 jobs:
   web:
     name: Versão web (ZIP)
@@ -190,7 +190,7 @@ jobs:
           path: release-assets/
           if-no-files-found: error
   publish:
-    name: Publicar release v0.11.0
+    name: Publicar release v0.12.0
     needs:
       - web
       - desktop
@@ -210,31 +210,30 @@ jobs:
           ls -la release-assets
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.11.0
-          name: Scriptor v0.11.0
+          tag_name: v0.12.0
+          name: Scriptor v0.12.0
           fail_on_unmatched_files: true
           files: release-assets/*
           body: |
             **Scriptor — Estúdio de Escrita**: aplicativo para escrever livros, com biblioteca, estrutura de partes, capítulos e cenas, editor, fichas de personagens e locais, linha do tempo, salvamento automático, backup e sincronização no Google Drive de cada usuário e exportação em PDF, EPUB e DOCX.
 
-            ## Novidades da 0.11.0
+            ## Novidades da 0.12.0
 
-            - Editor é a primeira aba e o livro reabre na cena onde você parou;
-            - Layouts ao criar o livro: 5 modelos prontos ou em branco;
-            - Gêneros em select;
-            - Quadro de cenas e linhas narrativas para acompanhar as subtramas;
-            - Consistência e estilo: pendências no texto, grafias parecidas, estilo e legibilidade;
-            - Gerador de nomes, entrevista do personagem, prazo do livro e sinopse exportável.
+            - Páginas do livro: folha de rosto, créditos, dedicatória, epígrafe, sumário automático, prefácio, agradecimentos, sobre o autor e contracapa, com modelos prontos para editar;
+            - Layouts ao criar o livro agora com prévia visual de como o livro começa;
+            - Planejamento da história: narrador por cena, curva de tensão, plantios e recompensas e objetivos das cenas;
+            - Relações e mundo: personagens que aparecem juntos, glossário do mundo e referências de pesquisa;
+            - Comparador de versões, calendário de escrita e lista de verificação de publicação.
 
             ## Qual arquivo baixar
 
-            - **Windows** — `Scriptor-0.11.0-windows-setup.exe`: execute o instalador. Se o Windows mostrar o aviso de editor desconhecido ("O Windows protegeu o seu PC"), clique em **Mais informações** e depois em **Executar assim mesmo** (o instalador ainda não tem assinatura digital).
-            - **Linux** — `Scriptor-0.11.0-linux.AppImage` (dê permissão de execução e abra, sem instalar) ou `Scriptor-0.11.0-linux.deb` (Debian/Ubuntu).
-            - **macOS** — `Scriptor-0.11.0-macos.dmg`: abra e arraste o Scriptor para Aplicativos. Na primeira abertura, se o macOS bloquear, clique com o botão direito no aplicativo e escolha **Abrir**.
-            - **Android** — `Scriptor-0.11.0-android.apk`: abra o arquivo no celular e permita a instalação de aplicativos de fora da loja quando o Android pedir.
-            - **Navegador** — `Scriptor-0.11.0-web.zip`: versão web (PWA) para hospedar em qualquer site estático. Também é possível usar direto pelo GitHub Pages deste repositório e instalar pelo navegador, com uso offline depois da primeira visita.
+            - **Windows** — `Scriptor-0.12.0-windows-setup.exe`: execute o instalador. Se o Windows mostrar o aviso de editor desconhecido ("O Windows protegeu o seu PC"), clique em **Mais informações** e depois em **Executar assim mesmo** (o instalador ainda não tem assinatura digital).
+            - **Linux** — `Scriptor-0.12.0-linux.AppImage` (dê permissão de execução e abra, sem instalar) ou `Scriptor-0.12.0-linux.deb` (Debian/Ubuntu).
+            - **macOS** — `Scriptor-0.12.0-macos.dmg`: abra e arraste o Scriptor para Aplicativos. Na primeira abertura, se o macOS bloquear, clique com o botão direito no aplicativo e escolha **Abrir**.
+            - **Android** — `Scriptor-0.12.0-android.apk`: abra o arquivo no celular e permita a instalação de aplicativos de fora da loja quando o Android pedir.
+            - **Navegador** — `Scriptor-0.12.0-web.zip`: versão web (PWA) para hospedar em qualquer site estático. Também é possível usar direto pelo GitHub Pages deste repositório e instalar pelo navegador, com uso offline depois da primeira visita.
   publish-macos:
-    name: Anexar macOS à release v0.11.0
+    name: Anexar macOS à release v0.12.0
     needs:
       - desktop-macos
       - publish
@@ -249,10 +248,10 @@ jobs:
           path: release-assets
       - name: Listar o arquivo do macOS
         run: ls -la release-assets
-      - name: Anexar o .dmg à release v0.11.0
+      - name: Anexar o .dmg à release v0.12.0
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload v0.11.0 release-assets/*.dmg --repo ${{ github.repository }} --clobber
+        run: gh release upload v0.12.0 release-assets/*.dmg --repo ${{ github.repository }} --clobber
   deploy:
     name: Publicar PWA
     if: github.event_name != 'pull_request'
