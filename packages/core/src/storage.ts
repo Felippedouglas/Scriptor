@@ -3,6 +3,7 @@ import { BOOK_FONTS, emptyState } from './types';
 import { sanitizeSceneHtml } from './text';
 import { normalizeReviewMarks } from './review';
 import { normalizeWritingDays } from './tools';
+import { normalizeGenres } from './genres';
 
 /**
  * Camada de dados isolada. A implementação web usa localStorage;
@@ -50,6 +51,9 @@ export function normalizeProject(raw: unknown): Project | null {
       dailyGoal: typeof settings.dailyGoal === 'number' && settings.dailyGoal > 0
         ? Math.round(settings.dailyGoal)
         : undefined,
+      bookGoal: typeof settings.bookGoal === 'number' && settings.bookGoal > 0
+        ? Math.round(settings.bookGoal)
+        : undefined,
     },
     nodes: asArray<Project['nodes'][number]>(p.nodes)
       .filter((n) => n && typeof n.id === 'string' && typeof n.title === 'string')
@@ -68,6 +72,7 @@ export function normalizeProject(raw: unknown): Project | null {
     versions: asArray(p.versions),
     reviewMarks: normalizeReviewMarks(p.reviewMarks),
     writingDays: normalizeWritingDays(p.writingDays),
+    genres: normalizeGenres(p.genres),
   };
 }
 

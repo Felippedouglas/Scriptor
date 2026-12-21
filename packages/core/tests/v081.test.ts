@@ -95,7 +95,7 @@ describe('0.8.1 — seção Conta e Google Drive', () => {
     const section = app.slice(app.indexOf('aria-label="Conta e Google Drive"'),
       app.indexOf('aria-label="Biblioteca"'));
     expect(section.indexOf('danger-ghost')).toBeLessThan(section.indexOf('settings-sync-main'));
-    expect(section).toContain('Escolher do Drive');
+    expect(section).toContain('Importar seletivo');
   });
 
   it('aviso ao concluir com horário nas duas direções', () => {

@@ -8,3 +8,4 @@ export * from './updates';
 export * from './files';
 export * from './tools';
 export * from './review';
+export * from './genres';

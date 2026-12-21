@@ -1,3 +1,7 @@
+import { bookGenres, normalizeGenres, type GenreId } from './genres';
+
+export type { GenreId };
+
 export type Theme = 'dark' | 'light';
 export type NodeType = 'part' | 'chapter' | 'scene';
 export type SceneStatus = 'ideia' | 'rascunho' | 'revisao' | 'pronto' | 'final';
@@ -117,6 +121,8 @@ export interface Project {
   reviewMarks?: ReviewMark[];
   /** Histórico de palavras por dia (0.8.0); ausente em backups antigos. */
   writingDays?: WritingDay[];
+  /** Gêneros/tipos de escrita (0.10.0); ausente em livros antigos = padrão. */
+  genres?: GenreId[];
 }
 
 export interface AppState {
@@ -142,9 +148,40 @@ export function nowIso(): string {
   return new Date().toISOString();
 }
 
-export function createProject(title: string, author = ''): Project {
+export function createProject(
+  title: string,
+  author = '',
+  genres: GenreId[] = [],
+  applyGenreTemplate = true,
+): Project {
   const now = nowIso();
-  const chapterId = uid();
+  const chosen = normalizeGenres(genres);
+  const view = bookGenres(chosen);
+  const main = view.main;
+  const chapter = (t: string, order: number): BookNode => ({
+    id: uid(), parentId: null, type: 'chapter', title: t,
+    content: '', status: 'rascunho', order,
+  });
+  const scene = (parentId: string | null, t: string, order: number): BookNode => ({
+    id: uid(), parentId, type: 'scene', title: t,
+    content: '<p></p>', status: 'rascunho', order,
+  });
+  let nodes: BookNode[];
+  if (!applyGenreTemplate || main.structure === 'capitulos-cenas') {
+    const c = chapter('Capítulo 1', 0);
+    nodes = [c, scene(c.id, 'Cena 1', 0)];
+  } else if (main.structure === 'poemas') {
+    const c = chapter('Poema 1', 0);
+    nodes = [c, scene(c.id, 'Texto', 0)];
+  } else if (main.structure === 'textos') {
+    nodes = [scene(null, 'Texto 1', 0)];
+  } else {
+    const c = chapter('Capítulo 1', 0);
+    nodes = [c, scene(c.id, 'Introdução', 0), scene(c.id, 'Desenvolvimento', 1)];
+  }
+  const starterNotes = applyGenreTemplate
+    ? [...new Set(view.profiles.flatMap((g) => g.starterNotes))]
+    : [];
   return {
     id: uid(),
     title: title.trim() || 'Sem título',
@@ -154,17 +191,22 @@ export function createProject(title: string, author = ''): Project {
     createdAt: now,
     updatedAt: now,
     deletedAt: null,
-    settings: { font: 'Georgia', fontSize: 18, indent: 'medio' },
-    nodes: [
-      { id: chapterId, parentId: null, type: 'chapter', title: 'Capítulo 1', content: '', status: 'rascunho', order: 0 },
-      { id: uid(), parentId: chapterId, type: 'scene', title: 'Cena 1', content: '<p></p>', status: 'rascunho', order: 0 },
-    ],
-    cards: [],
+    settings: {
+      font: 'Georgia', fontSize: 18, indent: 'medio',
+      ...(applyGenreTemplate && view.suggestedGoal > 0
+        ? { bookGoal: view.suggestedGoal } : {}),
+    },
+    nodes,
+    cards: starterNotes.map((t) => ({
+      id: uid(), type: 'nota' as CardType, title: t, body: '',
+      linkedSceneIds: [], updatedAt: now,
+    })),
     events: [],
     trash: [],
     versions: [],
     reviewMarks: [],
     writingDays: [],
+    genres: chosen,
   };
 }
 

@@ -3,6 +3,7 @@ import { BOOK_FONTS, nowIso, uid } from './types';
 import { sanitizeSceneHtml, slugify } from './text';
 import { normalizeReviewMarks } from './review';
 import { normalizeWritingDays } from './tools';
+import { normalizeGenres } from './genres';
 
 /**
  * Formato de backup do Scriptor (versionado). É o mesmo arquivo usado na
@@ -92,6 +93,7 @@ function validateProject(v: unknown): Project {
       indent: ['nenhum', 'pequeno', 'medio', 'grande'].includes(p.settings?.indent ?? '')
         ? p.settings!.indent : 'medio',
       dailyGoal: typeof p.settings?.dailyGoal === 'number' && p.settings.dailyGoal > 0 ? Math.round(p.settings.dailyGoal) : undefined,
+      bookGoal: typeof p.settings?.bookGoal === 'number' && p.settings.bookGoal > 0 ? Math.round(p.settings.bookGoal) : undefined,
     },
     nodes: p.nodes.map((n, i) => ({
       id: n.id,
@@ -110,6 +112,7 @@ function validateProject(v: unknown): Project {
     versions: normalizeVersions(p.versions),
     reviewMarks: normalizeReviewMarks(p.reviewMarks),
     writingDays: normalizeWritingDays(p.writingDays),
+    genres: normalizeGenres(p.genres),
   };
 }
 

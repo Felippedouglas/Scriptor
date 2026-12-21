@@ -34,6 +34,7 @@ import {
   writingStats,
 } from '../tools';
 import { addVersionSnapshot, createVersionSnapshot, maybeCreateAutoVersion, versionKind } from '../history';
+import { GENRES, bookGenres, normalizeGenres, type GenreId } from '../genres';
 import { exportDocx, exportEpub, exportHtml, exportPdf } from '../export';
 import { openExportedFile, releaseExportedFile, saveExportedFile } from '../files';
 import {
@@ -90,13 +91,84 @@ function FontSizeStepper({ initial, onChange }: { initial: number; onChange: (de
   };
   return (
     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-      <button className="btn" aria-label="Diminuir fonte" onClick={() => step(-1)}>A−</button>
+      <button className="btn round-btn" aria-label="Diminuir fonte" onClick={() => step(-1)}>A−</button>
       <span aria-live="polite" style={{ minWidth: 28, textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}>{size}</span>
-      <button className="btn" aria-label="Aumentar fonte" onClick={() => step(1)}>A+</button>
+      <button className="btn round-btn" aria-label="Aumentar fonte" onClick={() => step(1)}>A+</button>
     </div>
   );
 }
 
+
+
+/** Escolha de gêneros (0.10.0): um ou mais; "Outro" é exclusivo. */
+function GenrePicker({ value, onChange }: {
+  value: GenreId[]; onChange: (next: GenreId[]) => void;
+}) {
+  const toggle = (id: GenreId) => {
+    if (id === 'outro') { onChange(value.includes('outro') ? [] : ['outro']); return; }
+    const without = value.filter((g) => g !== 'outro');
+    onChange(without.includes(id) ? without.filter((g) => g !== id) : [...without, id]);
+  };
+  return (
+    <div className="genre-grid" role="group" aria-label="Gêneros do livro">
+      {GENRES.map((g) => (
+        <button key={g.id} type="button"
+          className={`genre-chip${value.includes(g.id) ? ' active' : ''}`}
+          aria-pressed={value.includes(g.id)} title={g.hint}
+          onClick={() => toggle(g.id)}>
+          {g.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function NewBookModal({ onClose, onCreate }: {
+  onClose: () => void;
+  onCreate: (title: string, author: string, genres: GenreId[], template: boolean) => void;
+}) {
+  const [title, setTitle] = useState('');
+  const [author, setAuthor] = useState('');
+  const [genres, setGenres] = useState<GenreId[]>([]);
+  const [template, setTemplate] = useState(true);
+  const view = bookGenres(genres);
+  const structureText = {
+    'capitulos-cenas': 'Começa com um capítulo e uma cena.',
+    poemas: 'Começa com um poema, pronto para escrever.',
+    textos: 'Começa com um texto, sem capítulos.',
+    'capitulos-secoes': 'Começa com um capítulo com introdução e desenvolvimento.',
+  }[view.main.structure];
+  return (
+    <Modal title="Novo livro" onClose={onClose}>
+      <label htmlFor="nb-title">Nome do livro</label>
+      <input id="nb-title" autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Sem título" />
+      <label htmlFor="nb-author">Autor</label>
+      <input id="nb-author" value={author} onChange={(e) => setAuthor(e.target.value)} />
+      <label>Tipo de escrita</label>
+      <p className="muted small" style={{ margin: '0 0 8px' }}>
+        Escolha um ou mais gêneros. Isso ajusta a estrutura inicial e as
+        ferramentas em destaque — dá para mudar depois, em Ferramentas → Livro.
+      </p>
+      <GenrePicker value={genres} onChange={setGenres} />
+      {genres.length > 0 && !genres.includes('outro') && (
+        <label className="genre-template">
+          <input type="checkbox" checked={template} onChange={(e) => setTemplate(e.target.checked)} />
+          <span>
+            Começar com o modelo do gênero. {structureText}
+            {view.suggestedGoal > 0 && ` Meta sugerida: ${view.suggestedGoal.toLocaleString('pt-BR')} palavras.`}
+          </span>
+        </label>
+      )}
+      <div className="modal-actions">
+        <button className="btn" onClick={onClose}>Cancelar</button>
+        <button className="btn primary"
+          onClick={() => onCreate(title, author, genres, template)}>
+          Criar livro
+        </button>
+      </div>
+    </Modal>
+  );
+}
 
 /** Tutorial de primeiro acesso: principais ferramentas, com Pular e
  *  "Não exibir novamente". Reabrível em Configurações → Sobre. */
@@ -933,29 +1005,14 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   /* ---------------- Biblioteca ---------------- */
 
   const newBookModal = () => {
-    let title = '';
-    let author = '';
     setOverlay(
-      <Modal title="Novo livro" onClose={closeOverlay}>
-        <label htmlFor="nb-title">Nome do livro</label>
-        <input id="nb-title" autoFocus onChange={(e) => (title = e.target.value)} placeholder="Sem título" />
-        <label htmlFor="nb-author">Autor</label>
-        <input id="nb-author" onChange={(e) => (author = e.target.value)} />
-        <div className="modal-actions">
-          <button className="btn" onClick={closeOverlay}>Cancelar</button>
-          <button
-            className="btn primary"
-            onClick={() => {
-              const p = createProject(title, author);
-              setState((s) => ({ ...s, projects: [p, ...s.projects] }));
-              closeOverlay();
-              openBook(p.id);
-            }}
-          >
-            Criar livro
-          </button>
-        </div>
-      </Modal>,
+      <NewBookModal onClose={closeOverlay}
+        onCreate={(title, author, genres, template) => {
+          const p = createProject(title, author, genres, template);
+          setState((s) => ({ ...s, projects: [p, ...s.projects] }));
+          closeOverlay();
+          openBook(p.id);
+        }} />,
     );
   };
 
@@ -1141,11 +1198,11 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                   <small>Aparelho → Drive</small>
                 </button>
                 <button className="settings-tile" aria-label="Escolher livros do Google Drive para importar"
-                  {...detail('Escolher do Drive',
+                  {...detail('Importar do Drive',
                     'Mostra os livros salvos no Drive para trazer só os escolhidos à biblioteca, um a um ou todos. Diferente de Baixar todos, aqui nada entra sem a escolha explícita de cada livro.')}
                   onClick={openDriveImport}>
                   <BookOpen size={20} strokeWidth={2} aria-hidden="true" />
-                  <span>Escolher do Drive</span>
+                  <span>Importar</span>
                   <small>Importar seletivo</small>
                 </button>
               </div>
@@ -1194,7 +1251,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                   </div>
                 </div>
                 <div className="group-label">Escrita</div>
-                <div className="list-row settings-row"
+                <div className="list-row settings-row settings-row-stacked"
                   {...detail('Largura da coluna de escrita', 'Deixa a coluna do texto mais estreita ou mais larga no editor. Coluna estreita ajuda a concentrar e revisar linha a linha; larga aproveita telas grandes. Não muda o livro nem a exportação.')}>
                   <span className="index-icon" aria-hidden="true"><PenLine size={19} strokeWidth={2} /></span>
                   <div className="row-main">
@@ -1209,7 +1266,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                     ))}
                   </div>
                 </div>
-                <div className="list-row settings-row"
+                <div className="list-row settings-row settings-row-stacked"
                   {...detail('Versões automáticas', 'Quando você para de escrever por esse tempo e o livro mudou, o Scriptor guarda uma versão no histórico, com o resumo do que mudou. Dá para voltar a qualquer versão em Ferramentas, Versões e backup. As versões vão junto no backup e no Drive.')}>
                   <span className="index-icon" aria-hidden="true"><History size={19} strokeWidth={2} /></span>
                   <div className="row-main">
@@ -1307,6 +1364,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div className="book-name" title={p.title}>{p.title}</div>
                     <div className="book-date">Editado {formatDateTime(p.updatedAt)}</div>
+                    {bookGenres(p.genres).label && <div className="book-genres">{bookGenres(p.genres).label}</div>}
                   </div>
                   <button className="mini-btn" aria-label={`Opções de ${p.title}`} data-tooltip="Opções"
                     onClick={(e) => { e.stopPropagation(); bookMenu(p); }}><MoreHorizontal size={19} strokeWidth={2} aria-hidden="true" /></button>
@@ -2033,7 +2091,12 @@ function Workspace(props: WorkspaceProps) {
   /* ---------- Estrutura ---------- */
 
   const addNode = (type: NodeType, parentId: string | null) => {
-    const labels = { part: 'Nova parte', chapter: 'Novo capítulo', scene: 'Nova cena' };
+    const main = bookGenres(p.genres).main;
+    const labels = {
+      part: 'Nova parte',
+      chapter: `Novo ${main.chapterLabel.toLowerCase()}`,
+      scene: `Nova ${main.sceneLabel.toLowerCase()}`,
+    };
     promptModal(labels[type], 'Nome', '', (title) => {
       const siblings = p.nodes.filter((n) => n.parentId === parentId);
       const node: BookNode = {
@@ -2151,8 +2214,8 @@ function Workspace(props: WorkspaceProps) {
             setOverlay(
               <Sheet title="Adicionar" onClose={closeOverlay} items={[
                 { label: 'Nova parte', icon: Plus, onClick: () => addNode('part', null) },
-                { label: 'Novo capítulo', icon: Plus, onClick: () => addNode('chapter', null) },
-                { label: 'Nova cena', icon: Plus, onClick: () => addNode('scene', null) },
+                { label: `Novo ${bookGenres(p.genres).main.chapterLabel.toLowerCase()}`, icon: Plus, onClick: () => addNode('chapter', null) },
+                { label: `Nova ${bookGenres(p.genres).main.sceneLabel.toLowerCase()}`, icon: Plus, onClick: () => addNode('scene', null) },
               ]} />,
             )
           }><Plus size={20} strokeWidth={1.9} aria-hidden="true" /></button>
@@ -2183,7 +2246,7 @@ function Workspace(props: WorkspaceProps) {
       {p.nodes.length === 0 && <div className="empty">Estrutura vazia.</div>}
       <div className="structure-footer">
         <button className="btn" onClick={() => addNode('chapter', null)}>
-          <Plus size={16} strokeWidth={2} aria-hidden="true" /> Capítulo
+          <Plus size={16} strokeWidth={2} aria-hidden="true" /> {bookGenres(p.genres).main.chapterLabel}
         </button>
         <button className="icon-btn" aria-label="Adicionar à estrutura" data-tooltip="Adicionar"
           onClick={() =>
@@ -2635,8 +2698,12 @@ function Workspace(props: WorkspaceProps) {
             <span className="count-badge">{formatReadingTime(c.minutes)}</span>
           </div>
         ))}
-        <div className="group-label">Diálogo e narração</div>
-        <p className="muted small">{dialogue.dialoguePercent}% do texto é diálogo e {dialogue.narrationPercent}% é narração.</p>
+        {bookGenres(p.genres).dialogueMetrics && (
+          <>
+            <div className="group-label">Diálogo e narração</div>
+            <p className="muted small">{dialogue.dialoguePercent}% do texto é diálogo e {dialogue.narrationPercent}% é narração.</p>
+          </>
+        )}
         <div className="group-label">Ritmo por capítulo</div>
         {rhythm.chapters.map((c) => (
           <div key={c.id ?? 'sem'} className="list-row">
@@ -2645,6 +2712,7 @@ function Workspace(props: WorkspaceProps) {
             <div className="progress-track" aria-hidden="true"><div className="progress-fill" style={{ width: `${Math.round((c.words / maxChapter) * 100)}%` }} /></div></div>
           </div>
         ))}
+        {bookGenres(p.genres).dialogueMetrics && (<>
         <div className="group-label">Nomes sem ficha</div>
         {names.length === 0
           ? <p className="muted small">Nenhum nome frequente sem ficha.</p>
@@ -2658,6 +2726,7 @@ function Workspace(props: WorkspaceProps) {
               }))}>Criar ficha</button>
             </div>
           ))}
+        </>)}
         <div className="group-label">Frases</div>
         <p className="muted small">Curtas {variety.short.percent}% · médias {variety.medium.percent}% · longas {variety.long.percent}% (média de {variety.averageWords} palavras por frase).</p>
         <div className="group-label">Cenas fora da média</div>
@@ -3248,6 +3317,13 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
         <input value={p.subtitle} onChange={(e) => update((proj) => ({ ...proj, subtitle: e.target.value }))} />
         <label>Autor</label>
         <input value={p.author} onChange={(e) => update((proj) => ({ ...proj, author: e.target.value }))} />
+        <label>Tipo de escrita</label>
+        <p className="muted small" style={{ margin: '0 0 8px' }}>
+          Um ou mais gêneros. Ajusta as ferramentas em destaque e os nomes
+          usados ao criar itens novos — não apaga nem altera o texto.
+        </p>
+        <GenrePicker value={normalizeGenres(p.genres)}
+          onChange={(genres) => update((proj) => ({ ...proj, genres }))} />
         <label>Fonte do livro</label>
         <select value={p.settings.font} onChange={(e) => update((proj) => ({ ...proj, settings: { ...proj.settings, font: e.target.value } }))}>
           {BOOK_FONTS.map((f) => <option key={f} value={f} style={{ fontFamily: f }}>{f}</option>)}
@@ -3697,6 +3773,9 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
                   <span className="card-title">{tool.title}</span>
                   <span className="card-desc" style={{ display: 'block' }}>{tool.desc}</span>
                 </span>
+                {bookGenres(p.genres).featuredTools.has(tool.key) && (
+                  <span className="genre-badge">Para o seu gênero</span>
+                )}
                 {tool.count !== undefined && <span className="count-badge">{tool.count}</span>}
                 <ChevronRight className="index-chevron" size={18} strokeWidth={2} aria-hidden="true" />
               </button>

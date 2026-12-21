@@ -51,7 +51,7 @@ describe('0.8.2 — Configurações modernas com detalhes à direita', () => {
     expect(app).toContain('settings-drive-actions');
     expect(app).toContain('Baixar todos');
     expect(app).toContain('Enviar todos');
-    expect(app).toContain('Escolher do Drive');
+    expect(app).toContain('Importar seletivo'); // 0.10.0: "Escolher do Drive" virou "Importar"
     // Sem seção separada de Sincronização: interruptores no cartão do Drive.
     expect(app).not.toContain('aria-label="Sincronização"');
     const drive = app.slice(app.indexOf('aria-label="Conta e Google Drive"'), app.indexOf('aria-label="Biblioteca"'));
