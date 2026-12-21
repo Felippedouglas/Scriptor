@@ -8,11 +8,11 @@ name: Scriptor CI, Release e Pages
 permissions:
   contents: read
 concurrency:
-  group: release-v0.8.0
+  group: release-v0.8.1
   cancel-in-progress: false
 env:
   VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
-  SCRIPTOR_VERSION: '0.8.0'
+  SCRIPTOR_VERSION: '0.8.1'
 jobs:
   web:
     name: Versão web (ZIP)
@@ -151,7 +151,7 @@ jobs:
         if-no-files-found: error
     if: github.event_name != 'pull_request'
   publish:
-    name: Publicar release v0.8.0
+    name: Publicar release v0.8.1
     needs:
     - web
     - desktop
@@ -170,33 +170,34 @@ jobs:
       run: ls -la release-assets
     - uses: softprops/action-gh-release@v2
       with:
-        tag_name: v0.8.0
-        name: Scriptor v0.8.0
+        tag_name: v0.8.1
+        name: Scriptor v0.8.1
         fail_on_unmatched_files: true
         files: release-assets/*
         body: "**Scriptor — Estúdio de Escrita**: aplicativo para escrever\nlivros,\
           \ com biblioteca, estrutura de partes, capítulos e\ncenas, editor, fichas\
-          \ de personagens e locais, linha do\ntempo, salvamento automático, backup e sincronização no Google Drive de cada usuário e exportação em PDF, EPUB e DOCX.\n\n## Novidades da 0.8.0\n
+          \ de personagens e locais, linha do\ntempo, salvamento automático, backup e sincronização no Google Drive de cada usuário e exportação em PDF, EPUB e DOCX.\n\n## Novidades da 0.8.1\n
 
-- Estatísticas de escrita com meta diária, ritmo e gráfico dos últimos 14 dias;\n
-- Sprint de escrita: sessão cronometrada com meta de palavras acompanhada no editor;\n
-- Análise de texto: repetições e frases longas por cena ou no livro inteiro;\n
-- Presença na história: onde cada personagem e local aparece e há quanto tempo está ausente;\n
-- Leitura em voz alta da cena para revisar pelo ouvido;\n
-- Ajustes: botões das Configurações ao lado do texto no celular, contador do tamanho da fonte ao vivo e folhas que fecham arrastando do conteúdo.\n
+- Conta do Google Drive sem botão Conectar quando já está conectada, com botão Sair no fim da seção;\n
+- Baixar todos os livros do Drive ou enviar todos os livros, em uma só direção, além do Sincronizar;
+- Última sincronização em forma curta, como \"Sincronizado há 2 h\".\n
+\n
+\n
+\n
+ \n
 
 ## Qual arquivo\
-          \ baixar\n\n- **Windows** — `Scriptor-0.8.0-windows-setup.exe`: execute o\n  instalador.\
+          \ baixar\n\n- **Windows** — `Scriptor-0.8.1-windows-setup.exe`: execute o\n  instalador.\
           \ Se o Windows mostrar o aviso de editor\n  desconhecido (\"O Windows protegeu\
           \ o seu PC\"), clique em\n  **Mais informações** e depois em **Executar\
           \ assim mesmo**\n  (o instalador ainda não tem assinatura digital).\n- **Linux**\
-          \ — `Scriptor-0.8.0-linux.AppImage` (dê permissão de\n  execução e abra, sem instalar)\
-          \ ou `Scriptor-0.8.0-linux.deb`\n  (Debian/Ubuntu).\n- **macOS** — `Scriptor-0.8.0-macos.dmg`:\
+          \ — `Scriptor-0.8.1-linux.AppImage` (dê permissão de\n  execução e abra, sem instalar)\
+          \ ou `Scriptor-0.8.1-linux.deb`\n  (Debian/Ubuntu).\n- **macOS** — `Scriptor-0.8.1-macos.dmg`:\
           \ abra e arraste o Scriptor\n  para Aplicativos. Na primeira abertura, se\
           \ o macOS\n  bloquear, clique com o botão direito no aplicativo e\n  escolha\
-          \ **Abrir**.\n- **Android** — `Scriptor-0.8.0-android.apk`: abra o arquivo no\n\
+          \ **Abrir**.\n- **Android** — `Scriptor-0.8.1-android.apk`: abra o arquivo no\n\
           \  celular e permita a instalação de aplicativos de fora da\n  loja quando\
-          \ o Android pedir.\n- **Navegador** — `Scriptor-0.8.0-web.zip`: versão web (PWA)\
+          \ o Android pedir.\n- **Navegador** — `Scriptor-0.8.1-web.zip`: versão web (PWA)\
           \ para\n  hospedar em qualquer site estático. Também é possível usar\n \
           \ direto pelo GitHub Pages deste repositório e instalar pelo\n  navegador,\
           \ com uso offline depois da primeira visita.\n"
