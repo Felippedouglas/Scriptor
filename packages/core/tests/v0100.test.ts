@@ -51,7 +51,6 @@ describe('0.10.0 — sistema de gêneros', () => {
     const view = bookGenres(undefined);
     expect(view.main.id).toBe('outro');
     expect(view.label).toBe('');
-    expect(view.dialogueMetrics).toBe(true);
     const old = normalizeProject({
       id: 'x', title: 'Antigo', nodes: [], cards: [], events: [],
       trash: [], versions: [],
@@ -59,38 +58,31 @@ describe('0.10.0 — sistema de gêneros', () => {
     expect(old?.genres).toEqual([]);
   });
 
-  it('vários gêneros: estrutura do primeiro, destaque e meta somam', () => {
+  it('vários gêneros: rótulo soma, ferramentas iguais para todos (0.11.0)', () => {
     const view = bookGenres(['ficcao-cientifica', 'drama']);
     expect(view.main.id).toBe('ficcao-cientifica');
     expect(view.label).toBe('Ficção científica · Drama');
-    expect(view.featuredTools.has('tempo')).toBe(true);
-    expect(view.featuredTools.has('leitura')).toBe(true);
-    expect(view.suggestedGoal).toBe(90000);
+    expect(view).not.toHaveProperty('featuredTools');
+    expect(view).not.toHaveProperty('dialogueMetrics');
   });
 
-  it('modelo por gênero ao criar: estrutura, meta e ficha inicial', () => {
-    const poesia = createProject('Versos', '', ['poesia']);
-    expect(poesia.nodes.map((n) => n.title)).toEqual(['Poema 1', 'Texto']);
+  it('estrutura e meta vêm do layout, não do gênero (0.11.0)', () => {
+    const poesia = createProject('Versos', '', ['poesia'], 'poesia');
+    expect(poesia.nodes.filter((n) => n.type === 'chapter').map((n) => n.title))
+      .toEqual(['Poema 1', 'Poema 2', 'Poema 3']);
     expect(poesia.settings.bookGoal).toBe(10000);
 
-    const cronica = createProject('Textos', '', ['cronica']);
-    expect(cronica.nodes).toHaveLength(1);
-    expect(cronica.nodes[0].type).toBe('scene');
-
-    const ensaio = createProject('Ideias', '', ['nao-ficcao']);
-    expect(ensaio.nodes.map((n) => n.title))
-      .toEqual(['Capítulo 1', 'Introdução', 'Desenvolvimento']);
+    const ensaio = createProject('Ideias', '', ['nao-ficcao'], 'nao-ficcao');
     expect(ensaio.cards.map((c) => c.title)).toEqual(['Referências']);
 
     const ficcao = createProject('AIG', '', ['ficcao-cientifica', 'drama', 'suspense']);
     expect(ficcao.genres).toEqual(['ficcao-cientifica', 'drama', 'suspense']);
-    expect(ficcao.cards.map((c) => c.title))
-      .toEqual(['Mundo e regras', 'Pistas e revelações']);
   });
 
-  it('sem modelo: estrutura padrão e sem meta, gênero guardado', () => {
-    const p = createProject('Livro', '', ['poesia'], false);
-    expect(p.nodes.map((n) => n.title)).toEqual(['Capítulo 1', 'Cena 1']);
+  it('layout em branco: sem nada configurado, gênero guardado', () => {
+    const p = createProject('Livro', '', ['poesia'], 'branco');
+    expect(p.nodes).toEqual([]);
+    expect(p.cards).toEqual([]);
     expect(p.settings.bookGoal).toBeUndefined();
     expect(p.genres).toEqual(['poesia']);
   });
@@ -99,7 +91,7 @@ describe('0.10.0 — sistema de gêneros', () => {
     const p = createProject('AIG', 'Felippe D.', ['ficcao-cientifica', 'drama']);
     const back = parseBackup(serializeBackup(p));
     expect(back.genres).toEqual(['ficcao-cientifica', 'drama']);
-    expect(back.settings.bookGoal).toBe(90000);
+    expect(back.settings.bookGoal).toBe(80000); // layout padrão
 
     const legacy = JSON.parse(serializeBackup(p));
     delete legacy.project.genres;
@@ -107,11 +99,10 @@ describe('0.10.0 — sistema de gêneros', () => {
     expect(parseBackup(JSON.stringify(legacy)).genres).toEqual([]);
   });
 
-  it('interface: escolha ao criar, alterar depois, destaque e Oficina', () => {
+  it('interface: escolha ao criar e alterar depois, sem destaque (0.11.0)', () => {
     expect(app).toContain('GenrePicker');
     expect(app).toContain('Tipo de escrita');
-    expect(app).toContain('Para o seu gênero');
-    expect(app).toContain('bookGenres(p.genres).dialogueMetrics');
-    expect(css).toContain('.genre-chip.active');
+    expect(app).not.toContain('Para o seu gênero');
+    expect(css).toContain('.genre-select-btn'); // 0.10.1: chips viraram select
   });
 });

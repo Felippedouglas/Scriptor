@@ -4,7 +4,7 @@ import {
   Bold, Book, Bookmark, BookOpen, Check, ChevronDown, ChevronRight, Clock, CloudDownload, CloudUpload, Copy, Download,
   ChevronUp, FileText, Focus, Highlighter, History, ImagePlus, Italic, Layers, Link2, MapPin, Minus, Moon,
   Info, LoaderCircle, LogOut, MoreHorizontal, NotebookPen, PanelLeft, PenLine, Pencil, Plus, Quote, RefreshCw,
-  BarChart3, Pause, Play, Repeat, RotateCcw, Save, Search, SeparatorHorizontal, Square,
+  BarChart3, CalendarClock, LayoutGrid, ListChecks, Pause, Play, Repeat, RotateCcw, Save, Search, SeparatorHorizontal, Sparkles, Square,
   Sun, Timer, Trash2, Upload, User, Users, Volume2, Wrench, X,
   type LucideIcon,
 } from 'lucide-react';
@@ -35,7 +35,17 @@ import {
 } from '../tools';
 import { addVersionSnapshot, createVersionSnapshot, maybeCreateAutoVersion, versionKind } from '../history';
 import { GENRES, bookGenres, normalizeGenres, type GenreId } from '../genres';
+import { BOOK_LAYOUTS, bookLayout, type LayoutId } from '../layouts';
+import {
+  READING_POSITION_KEY, parseReadingPositions, resolveLastScene,
+  type ReadingPositions,
+} from '../reading-position';
 import { exportDocx, exportEpub, exportHtml, exportPdf } from '../export';
+import {
+  characterInterviewTemplate, corkboard, deadlinePlan, generateNames, nameVariants,
+  outlineDocument, parseTags, pendingMarks as pendingTextMarks, plotThreads, readability,
+  styleCheck, type NameStyle,
+} from '../features';
 import { openExportedFile, releaseExportedFile, saveExportedFile } from '../files';
 import {
   GoogleDriveClient, decideSync, formatLastSync, getGoogleClientId, isNativeApp,
@@ -47,7 +57,8 @@ type View = { kind: 'library' } | { kind: 'projectTrash' } | { kind: 'settings' 
 type Tab = 'estrutura' | 'editor' | 'fichas' | 'ferramentas';
 interface DriveConflict { project: Project; file: DriveBackupFile }
 type ToolView = 'indice' | 'livro' | 'tempo' | 'fichas' | 'revisao' | 'buscar' | 'versoes' | 'exportar' | 'lixeira'
-  | 'estatisticas' | 'sprint' | 'analise' | 'presenca' | 'leitura' | 'oficina';
+  | 'estatisticas' | 'sprint' | 'analise' | 'presenca' | 'leitura' | 'oficina'
+  | 'quadro' | 'consistencia' | 'nomes' | 'prazo' | 'sinopse';
 
 const CARD_LABELS: Record<CardType, { plural: string; singular: string; icon: LucideIcon; desc: string }> = {
   personagem: { plural: 'Personagens', singular: 'Personagem', icon: User, desc: 'Perfis, objetivos e conflitos' },
@@ -100,44 +111,76 @@ function FontSizeStepper({ initial, onChange }: { initial: number; onChange: (de
 
 
 
-/** Escolha de gêneros (0.10.0): um ou mais; "Outro" é exclusivo. */
+/** Escolha de gêneros: select com lista marcável (um ou mais;
+ *  "Outro" é exclusivo), usado ao criar e ao alterar o livro. */
 function GenrePicker({ value, onChange }: {
   value: GenreId[]; onChange: (next: GenreId[]) => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (e: PointerEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open ]);
   const toggle = (id: GenreId) => {
     if (id === 'outro') { onChange(value.includes('outro') ? [] : ['outro']); return; }
     const without = value.filter((g) => g !== 'outro');
     onChange(without.includes(id) ? without.filter((g) => g !== id) : [...without, id]);
   };
+  const selected = GENRES.filter((g) => value.includes(g.id));
   return (
-    <div className="genre-grid" role="group" aria-label="Gêneros do livro">
-      {GENRES.map((g) => (
-        <button key={g.id} type="button"
-          className={`genre-chip${value.includes(g.id) ? ' active' : ''}`}
-          aria-pressed={value.includes(g.id)} title={g.hint}
-          onClick={() => toggle(g.id)}>
-          {g.label}
-        </button>
-      ))}
+    <div className="genre-select" ref={ref}>
+      <button type="button" className="genre-select-btn"
+        aria-haspopup="listbox" aria-expanded={open}
+        aria-label="Gêneros do livro" onClick={() => setOpen((v) => !v)}>
+        <span className={selected.length ? 'genre-select-value' : 'genre-select-placeholder'}>
+          {selected.length ? selected.map((g) => g.label).join(' · ') : 'Selecionar gêneros'}
+        </span>
+        <ChevronDown size={18} strokeWidth={2} aria-hidden="true" />
+      </button>
+      {open && (
+        <div className="genre-select-menu" role="listbox" aria-multiselectable="true"
+          aria-label="Gêneros do livro">
+          {GENRES.map((g) => {
+            const active = value.includes(g.id);
+            return (
+              <button key={g.id} type="button" role="option" aria-selected={active}
+                className={`genre-option${active ? ' active' : ''}`}
+                onClick={() => toggle(g.id)}>
+                <span className="genre-check" aria-hidden="true">
+                  {active && <Check size={15} strokeWidth={3} />}
+                </span>
+                <span className="genre-option-text">
+                  <span className="genre-option-label">{g.label}</span>
+                  <small>{g.hint}</small>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
 
 function NewBookModal({ onClose, onCreate }: {
   onClose: () => void;
-  onCreate: (title: string, author: string, genres: GenreId[], template: boolean) => void;
+  onCreate: (title: string, author: string, genres: GenreId[], layout: LayoutId) => void;
 }) {
   const [title, setTitle] = useState('');
   const [author, setAuthor] = useState('');
   const [genres, setGenres] = useState<GenreId[]>([]);
-  const [template, setTemplate] = useState(true);
-  const view = bookGenres(genres);
-  const structureText = {
-    'capitulos-cenas': 'Começa com um capítulo e uma cena.',
-    poemas: 'Começa com um poema, pronto para escrever.',
-    textos: 'Começa com um texto, sem capítulos.',
-    'capitulos-secoes': 'Começa com um capítulo com introdução e desenvolvimento.',
-  }[view.main.structure];
+  const [layoutId, setLayoutId] = useState<LayoutId>('romance-classico');
+  const layout = bookLayout(layoutId);
   return (
     <Modal title="Novo livro" onClose={onClose}>
       <label htmlFor="nb-title">Nome do livro</label>
@@ -146,23 +189,27 @@ function NewBookModal({ onClose, onCreate }: {
       <input id="nb-author" value={author} onChange={(e) => setAuthor(e.target.value)} />
       <label>Tipo de escrita</label>
       <p className="muted small" style={{ margin: '0 0 8px' }}>
-        Escolha um ou mais gêneros. Isso ajusta a estrutura inicial e as
-        ferramentas em destaque — dá para mudar depois, em Ferramentas → Livro.
+        Escolha um ou mais gêneros. O gênero só identifica o livro — as
+        ferramentas são as mesmas para todos — e dá para mudar depois,
+        em Ferramentas → Livro.
       </p>
       <GenrePicker value={genres} onChange={setGenres} />
-      {genres.length > 0 && !genres.includes('outro') && (
-        <label className="genre-template">
-          <input type="checkbox" checked={template} onChange={(e) => setTemplate(e.target.checked)} />
-          <span>
-            Começar com o modelo do gênero. {structureText}
-            {view.suggestedGoal > 0 && ` Meta sugerida: ${view.suggestedGoal.toLocaleString('pt-BR')} palavras.`}
-          </span>
-        </label>
-      )}
+      <label htmlFor="nb-layout">Layout inicial</label>
+      <select id="nb-layout" value={layoutId}
+        onChange={(e) => setLayoutId(e.target.value as LayoutId)}>
+        {BOOK_LAYOUTS.map((l) => (
+          <option key={l.id} value={l.id}>{l.label}</option>
+        ))}
+      </select>
+      <p className="muted small" style={{ margin: '8px 0 0' }}>
+        {layout.hint}
+        {layout.suggestedGoal > 0
+          && ` Meta sugerida: ${layout.suggestedGoal.toLocaleString('pt-BR')} palavras.`}
+      </p>
       <div className="modal-actions">
         <button className="btn" onClick={onClose}>Cancelar</button>
         <button className="btn primary"
-          onClick={() => onCreate(title, author, genres, template)}>
+          onClick={() => onCreate(title, author, genres, layoutId)}>
           Criar livro
         </button>
       </div>
@@ -174,8 +221,8 @@ function NewBookModal({ onClose, onCreate }: {
  *  "Não exibir novamente". Reabrível em Configurações → Sobre. */
 const TUTORIAL_STEPS: { icon: LucideIcon; title: string; body: string }[] = [
   { icon: BookOpen, title: 'Biblioteca', body: 'Aqui ficam os livros. Toque em Novo livro para começar, ou no avatar para abrir as Configurações e conectar o Google Drive.' },
+  { icon: PenLine, title: 'Editor', body: 'Escreva com formatação, alinhamento, recuo e modo foco. O salvamento é automático, com versões registradas para voltar atrás, e o livro reabre onde você parou.' },
   { icon: Layers, title: 'Estrutura', body: 'Organize o livro em partes, capítulos e cenas. Cada cena guarda o texto, o status e as notas da cena.' },
-  { icon: PenLine, title: 'Editor', body: 'Escreva com formatação, alinhamento, recuo e modo foco. O salvamento é automático, com versões registradas para voltar atrás.' },
   { icon: User, title: 'Fichas e linha do tempo', body: 'Personagens, locais e notas em fichas próprias, ligáveis às cenas, e a cronologia da história em Ferramentas → Tempo.' },
   { icon: Wrench, title: 'Ferramentas de escrita e revisão', body: 'Marcações de revisão, estatísticas com meta diária, sprint de escrita, análise de repetições, presença dos personagens e leitura em voz alta da cena.' },
   { icon: Download, title: 'Exportar e backup', body: 'Exporte em PDF, EPUB, DOCX e outros formatos. Nas Configurações, conecte o Google Drive para backup e sincronização entre aparelhos.' },
@@ -240,7 +287,23 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   const [tab, setTab] = useState<Tab>('editor');
   const [toolView, setToolView] = useState<ToolView>('indice');
   const [cardFilter, setCardFilter] = useState<CardType | null>(null);
-  const [sceneByProject, setSceneByProject] = useState<Record<string, string>>({});
+  /* Última posição por livro (0.11.0): cena e cursor onde a pessoa
+     parou, guardados neste aparelho para reabrir no mesmo lugar
+     mesmo depois de fechar o aplicativo. */
+  const [lastPositions, setLastPositions] = useState<ReadingPositions>(() => {
+    try { return parseReadingPositions(localStorage.getItem(READING_POSITION_KEY)); }
+    catch { return {}; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(READING_POSITION_KEY, JSON.stringify(lastPositions)); }
+    catch { /* sem persistência neste aparelho */ }
+  }, [lastPositions]);
+  const rememberScene = (projectId: string, sceneId: string) =>
+    setLastPositions((m) => (m[projectId]?.sceneId === sceneId ? m
+      : { ...m, [projectId]: { sceneId, caret: 0 } }));
+  const rememberCaret = (projectId: string, sceneId: string, caret: number) =>
+    setLastPositions((m) => (m[projectId]?.sceneId === sceneId && m[projectId]?.caret === caret
+      ? m : { ...m, [projectId]: { sceneId, caret } }));
   const [overlay, setOverlay] = useState<ReactNode>(null);
   const [toast, setToast] = useState('');
   const [savedAt, setSavedAt] = useState('');
@@ -1007,8 +1070,8 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   const newBookModal = () => {
     setOverlay(
       <NewBookModal onClose={closeOverlay}
-        onCreate={(title, author, genres, template) => {
-          const p = createProject(title, author, genres, template);
+        onCreate={(title, author, genres, layout) => {
+          const p = createProject(title, author, genres, layout);
           setState((s) => ({ ...s, projects: [p, ...s.projects] }));
           closeOverlay();
           openBook(p.id);
@@ -1253,10 +1316,12 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                 <div className="group-label">Escrita</div>
                 <div className="list-row settings-row settings-row-stacked"
                   {...detail('Largura da coluna de escrita', 'Deixa a coluna do texto mais estreita ou mais larga no editor. Coluna estreita ajuda a concentrar e revisar linha a linha; larga aproveita telas grandes. Não muda o livro nem a exportação.')}>
-                  <span className="index-icon" aria-hidden="true"><PenLine size={19} strokeWidth={2} /></span>
-                  <div className="row-main">
-                    <div className="row-title">Largura da coluna</div>
-                    <div className="row-desc">Espaço do texto no editor.</div>
+                  <div className="settings-row-head">
+                    <span className="index-icon" aria-hidden="true"><PenLine size={19} strokeWidth={2} /></span>
+                    <div className="row-main">
+                      <div className="row-title">Largura da coluna</div>
+                      <div className="row-desc">Espaço do texto no editor.</div>
+                    </div>
                   </div>
                   <div className="segmented" role="group" aria-label="Largura da coluna de escrita">
                     {([['estreita', 'Estreita'], ['padrao', 'Padrão'], ['larga', 'Larga']] as const).map(([value, label]) => (
@@ -1268,10 +1333,12 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                 </div>
                 <div className="list-row settings-row settings-row-stacked"
                   {...detail('Versões automáticas', 'Quando você para de escrever por esse tempo e o livro mudou, o Scriptor guarda uma versão no histórico, com o resumo do que mudou. Dá para voltar a qualquer versão em Ferramentas, Versões e backup. As versões vão junto no backup e no Drive.')}>
-                  <span className="index-icon" aria-hidden="true"><History size={19} strokeWidth={2} /></span>
-                  <div className="row-main">
-                    <div className="row-title">Versões automáticas</div>
-                    <div className="row-desc">Guardar versão após uma pausa na escrita.</div>
+                  <div className="settings-row-head">
+                    <span className="index-icon" aria-hidden="true"><History size={19} strokeWidth={2} /></span>
+                    <div className="row-main">
+                      <div className="row-title">Versões automáticas</div>
+                      <div className="row-desc">Guardar versão após uma pausa na escrita.</div>
+                    </div>
                   </div>
                   <div className="segmented" role="group" aria-label="Pausa para versão automática">
                     {([[0, 'Não'], [2, '2 min'], [5, '5 min'], [15, '15 min']] as const).map(([value, label]) => (
@@ -1468,8 +1535,10 @@ export function App({ storage }: { storage?: StorageAdapter }) {
       setToolView={setToolView}
       cardFilter={cardFilter}
       setCardFilter={setCardFilter}
-      sceneId={sceneByProject[project.id]}
-      setSceneId={(id) => setSceneByProject((m) => ({ ...m, [project.id]: id }))}
+      sceneId={lastPositions[project.id]?.sceneId}
+      setSceneId={(id) => rememberScene(project.id, id)}
+      initialCaret={lastPositions[project.id]?.caret ?? 0}
+      onCaret={(sceneId, caret) => rememberCaret(project.id, sceneId, caret)}
       savedAt={savedAt}
       focusMode={focusMode}
       setFocusMode={setFocusMode}
@@ -1676,6 +1745,9 @@ interface WorkspaceProps {
   toolView: ToolView; setToolView: (t: ToolView) => void;
   cardFilter: CardType | null; setCardFilter: (c: CardType | null) => void;
   sceneId?: string; setSceneId: (id: string) => void;
+  /** Cursor guardado da última vez neste livro (0 = começo da cena). */
+  initialCaret: number;
+  onCaret: (sceneId: string, caret: number) => void;
   savedAt: string;
   focusMode: boolean; setFocusMode: (f: boolean) => void;
   update: (fn: (p: Project) => Project) => void;
@@ -1693,7 +1765,8 @@ function Workspace(props: WorkspaceProps) {
   const { project: p, update, setOverlay, closeOverlay, showToast } = props;
   const [panelOpen, setPanelOpen] = useState(true);
   const scenes = p.nodes.filter((n) => n.type === 'scene');
-  const scene = scenes.find((n) => n.id === props.sceneId) ?? scenes[0];
+  // Reabre onde parou; cena excluída volta à primeira na ordem de leitura.
+  const scene = resolveLastScene(p.nodes, props.sceneId);
   const editorRef = useRef<HTMLDivElement>(null);
   const [cardQuery, setCardQuery] = useState('');
   /* Marcações de revisão (0.7.0) */
@@ -1710,6 +1783,9 @@ function Workspace(props: WorkspaceProps) {
     running: boolean; totalSec: number; remainingSec: number; goal: number; startWords: number;
   } | null>(null);
   const [sprintMinutes, setSprintMinutes] = useState(25);
+  const [nameStyle, setNameStyle] = useState<NameStyle>('fantasia');
+  const [generatedNames, setGeneratedNames] = useState<string[]>(() => generateNames('fantasia'));
+  const [interviewCardId, setInterviewCardId] = useState('');
   const [sprintGoal, setSprintGoal] = useState(500);
   const sprintWords = sprint ? Math.max(0, projectWordCount(p) - sprint.startWords) : 0;
   useEffect(() => {
@@ -1793,6 +1869,62 @@ function Workspace(props: WorkspaceProps) {
     applyReviewHighlights();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scene?.id, props.tab, p.reviewMarks]);
+
+  /* Última posição (0.11.0): guarda cena e cursor enquanto escreve e,
+     ao abrir o livro, recoloca o cursor onde parou (sem focar, para
+     não abrir o teclado no celular). */
+  const restoredCaret = useRef(false);
+  useEffect(() => {
+    if (scene && props.sceneId !== scene.id) props.setSceneId(scene.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scene?.id]);
+  useEffect(() => {
+    const el = editorRef.current;
+    if (!el || !scene || restoredCaret.current) return;
+    restoredCaret.current = true;
+    if (props.initialCaret <= 0 || props.sceneId !== scene.id) return;
+    try {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let remaining = props.initialCaret;
+      let node = walker.nextNode();
+      while (node && remaining > (node.textContent?.length ?? 0)) {
+        remaining -= node.textContent?.length ?? 0;
+        node = walker.nextNode();
+      }
+      if (!node) return;
+      const range = document.createRange();
+      range.setStart(node, Math.min(remaining, node.textContent?.length ?? 0));
+      range.collapse(true);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      node.parentElement?.scrollIntoView({ block: 'center' });
+    } catch { /* cursor fica no começo da cena */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scene?.id]);
+  useEffect(() => {
+    let timer: number | undefined;
+    const onSelection = () => {
+      const el = editorRef.current;
+      const sel = window.getSelection();
+      if (!el || !scene || !sel?.anchorNode || !el.contains(sel.anchorNode)) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        try {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          range.setEnd(sel.anchorNode!, sel.anchorOffset);
+          props.onCaret(scene.id, range.toString().length);
+        } catch { /* seleção fora do editor */ }
+      }, 400);
+    };
+    document.addEventListener('selectionchange', onSelection);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('selectionchange', onSelection);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scene?.id]);
 
   const saveEditor = () => {
     if (!scene || !editorRef.current) return;
@@ -2698,12 +2830,8 @@ function Workspace(props: WorkspaceProps) {
             <span className="count-badge">{formatReadingTime(c.minutes)}</span>
           </div>
         ))}
-        {bookGenres(p.genres).dialogueMetrics && (
-          <>
-            <div className="group-label">Diálogo e narração</div>
-            <p className="muted small">{dialogue.dialoguePercent}% do texto é diálogo e {dialogue.narrationPercent}% é narração.</p>
-          </>
-        )}
+        <div className="group-label">Diálogo e narração</div>
+        <p className="muted small">{dialogue.dialoguePercent}% do texto é diálogo e {dialogue.narrationPercent}% é narração.</p>
         <div className="group-label">Ritmo por capítulo</div>
         {rhythm.chapters.map((c) => (
           <div key={c.id ?? 'sem'} className="list-row">
@@ -2712,7 +2840,6 @@ function Workspace(props: WorkspaceProps) {
             <div className="progress-track" aria-hidden="true"><div className="progress-fill" style={{ width: `${Math.round((c.words / maxChapter) * 100)}%` }} /></div></div>
           </div>
         ))}
-        {bookGenres(p.genres).dialogueMetrics && (<>
         <div className="group-label">Nomes sem ficha</div>
         {names.length === 0
           ? <p className="muted small">Nenhum nome frequente sem ficha.</p>
@@ -2726,7 +2853,6 @@ function Workspace(props: WorkspaceProps) {
               }))}>Criar ficha</button>
             </div>
           ))}
-        </>)}
         <div className="group-label">Frases</div>
         <p className="muted small">Curtas {variety.short.percent}% · médias {variety.medium.percent}% · longas {variety.long.percent}% (média de {variety.averageWords} palavras por frase).</p>
         <div className="group-label">Cenas fora da média</div>
@@ -2759,6 +2885,183 @@ function Workspace(props: WorkspaceProps) {
     );
   };
 
+
+  /* Ferramentas 0.11.0: quadro/linhas, consistência/estilo,
+     nomes/entrevista, prazo e sinopse. */
+  const renderQuadro = () => {
+    const cards = corkboard(p);
+    const threads = plotThreads(p);
+    return (
+      <div className="content-page">
+        {toolBack('Quadro de cenas')}
+        <p className="muted small">Todas as cenas em cartões, com sinopse (nota da cena ou começo do texto), status e tamanho. Toque para abrir.</p>
+        <div className="index-grid">
+          {cards.map((c) => (
+            <button key={c.sceneId} className="index-card" onClick={() => goScene(c.sceneId)}>
+              <span className="index-text">
+                <span className="card-title">{c.title}</span>
+                <span className="card-desc" style={{ display: 'block' }}>
+                  {[c.chapterTitle, `${c.words.toLocaleString('pt-BR')} palavras`, STATUS_LABELS[c.status as SceneStatus] ?? c.status].filter(Boolean).join(' · ')}
+                </span>
+                <span className="card-desc" style={{ display: 'block' }}>{c.synopsis || 'Sem sinopse ainda.'}</span>
+                {c.tags.length > 0 && <span className="card-desc" style={{ display: 'block' }}>{c.tags.map((t) => `#${t}`).join(' ')}</span>}
+              </span>
+              <ChevronRight className="index-chevron" size={18} strokeWidth={2} aria-hidden="true" />
+            </button>
+          ))}
+        </div>
+        <div className="group-label">Linhas narrativas</div>
+        <p className="muted small">Marque cenas com etiquetas nas opções da cena no editor (ex.: romance, mistério, passado) para acompanhar cada linha da história.</p>
+        {threads.length === 0
+          ? <p className="muted small">Nenhuma cena etiquetada ainda.</p>
+          : threads.map((t) => (
+            <div key={t.tag} className="list-row">
+              <div className="row-main"><div className="row-title">#{t.tag}</div>
+              <div className="row-desc">{t.sceneIds.length} cena(s) · {t.words.toLocaleString('pt-BR')} palavras · da cena {t.firstIndex + 1} à {t.lastIndex + 1}</div></div>
+            </div>
+          ))}
+      </div>
+    );
+  };
+
+  const renderConsistencia = () => {
+    const pending = pendingTextMarks(p);
+    const variants = nameVariants(p);
+    const style = styleCheck(p);
+    const read = readability(p);
+    return (
+      <div className="content-page">
+        {toolBack('Consistência e estilo')}
+        <div className="group-label">Pendências no texto</div>
+        <p className="muted small">Marcas como [pesquisar], [TODO] e XXX deixadas no texto para resolver depois.</p>
+        {pending.length === 0
+          ? <p className="muted small">Nenhuma pendência encontrada.</p>
+          : pending.map((m, i) => (
+            <button key={i} className="analysis-sentence-row" onClick={() => goScene(m.sceneId)}>
+              <span className="row-main"><span className="analysis-sentence">{m.mark} — {m.context}</span>
+              <span className="row-desc">{m.sceneTitle}</span></span>
+              <ChevronRight size={17} strokeWidth={2} aria-hidden="true" />
+            </button>
+          ))}
+        <div className="group-label">Nomes com grafias parecidas</div>
+        {variants.length === 0
+          ? <p className="muted small">Nenhuma grafia parecida detectada.</p>
+          : variants.map((v) => (
+            <div key={`${v.a}-${v.b}`} className="list-row"><div className="row-main">
+              <div className="row-title">{v.a} × {v.b}</div>
+              <div className="row-desc">{v.a} aparece {v.countA} vez(es); {v.b}, {v.countB}. É a mesma pessoa?</div>
+            </div></div>
+          ))}
+        <div className="group-label">Estilo</div>
+        {style.map((f) => (
+          <div key={f.kind} className="list-row"><div className="row-main">
+            <div className="row-title">{f.label}</div>
+            {f.examples.length > 0 && <div className="row-desc">{f.examples.join(', ')}</div>}
+          </div></div>
+        ))}
+        <div className="group-label">Legibilidade e tamanho</div>
+        <p className="muted small">
+          {read.label} (índice {read.score}/100) · {read.words.toLocaleString('pt-BR')} palavras ·{' '}
+          {read.pages.toLocaleString('pt-BR')} página(s) de manuscrito · {read.characters.toLocaleString('pt-BR')} caracteres.
+        </p>
+      </div>
+    );
+  };
+
+  const renderNomes = () => {
+    const characters = p.cards.filter((c) => c.type === 'personagem');
+    return (
+      <div className="content-page">
+        {toolBack('Nomes e entrevista')}
+        <div className="group-label">Gerador de nomes</div>
+        <div className="goal-row">
+          {([['fantasia', 'Fantasia'], ['ficcao', 'Ficção científica'], ['realista', 'Realista'], ['lugar', 'Lugares']] as [NameStyle, string][]).map(([style, label]) => (
+            <button key={style} className={`btn chip-btn${nameStyle === style ? ' primary' : ''}`}
+              onClick={() => { setNameStyle(style); setGeneratedNames(generateNames(style)); }}>{label}</button>
+          ))}
+          <button className="btn chip-btn" onClick={() => setGeneratedNames(generateNames(nameStyle))}>Gerar de novo</button>
+        </div>
+        <div className="goal-row" style={{ marginTop: 10 }}>
+          {generatedNames.map((name) => (
+            <button key={name} className="btn chip-btn" title="Criar ficha com este nome"
+              onClick={() => {
+                update((proj) => ({ ...proj, cards: [...proj.cards, { id: uid(), type: nameStyle === 'lugar' ? 'local' : 'personagem', title: name, body: '', linkedSceneIds: [], updatedAt: nowIso() }] }));
+                showToast(`Ficha criada: ${name}`);
+              }}>{name}</button>
+          ))}
+        </div>
+        <p className="muted small">Toque num nome para criar a ficha dele.</p>
+        <div className="group-label">Entrevista do personagem</div>
+        <p className="muted small">Perguntas para conhecer o personagem antes de escrever. Escolha a ficha e as perguntas entram nela para responder.</p>
+        {characters.length === 0
+          ? <p className="muted small">Crie uma ficha de personagem primeiro.</p>
+          : (
+            <div className="goal-row">
+              <select aria-label="Personagem da entrevista" value={interviewCardId}
+                onChange={(e) => setInterviewCardId(e.target.value)}>
+                <option value="">Escolher personagem</option>
+                {characters.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+              </select>
+              <button className="btn" disabled={!interviewCardId} onClick={() => {
+                const card = characters.find((c) => c.id === interviewCardId);
+                if (!card) return;
+                update((proj) => ({
+                  ...proj,
+                  cards: proj.cards.map((c) => c.id === card.id
+                    ? { ...c, body: `${c.body ? `${c.body}\n\n` : ''}${characterInterviewTemplate(c.title)}`, updatedAt: nowIso() }
+                    : c),
+                }));
+                showToast(`Entrevista adicionada à ficha de ${card.title}.`);
+              }}>Adicionar perguntas à ficha</button>
+            </div>
+          )}
+      </div>
+    );
+  };
+
+  const renderPrazo = () => {
+    const deadline = p.settings.deadline ?? '';
+    const plan = deadline ? deadlinePlan(p, deadline) : null;
+    return (
+      <div className="content-page">
+        {toolBack('Prazo do livro')}
+        <p className="muted small">Escolha a data para terminar e veja quantas palavras por dia faltam, pela meta total do livro (Oficina do texto).</p>
+        <div className="goal-row">
+          <input type="date" aria-label="Data para terminar o livro" value={deadline}
+            onChange={(e) => update((proj) => ({ ...proj, settings: { ...proj.settings, deadline: e.target.value || undefined } }))} />
+          {deadline && (
+            <button className="btn chip-btn" onClick={() => update((proj) => ({ ...proj, settings: { ...proj.settings, deadline: undefined } }))}>Sem prazo</button>
+          )}
+        </div>
+        {plan && (
+          <p className="muted small" style={{ marginTop: 12 }}>
+            {plan.reached
+              ? 'Meta total alcançada. '
+              : plan.overdue
+                ? `Prazo vencido há ${Math.abs(plan.daysLeft)} dia(s), faltando ${plan.remainingWords.toLocaleString('pt-BR')} palavras.`
+                : `Faltam ${plan.daysLeft} dia(s) e ${plan.remainingWords.toLocaleString('pt-BR')} palavras: cerca de ${plan.wordsPerDay.toLocaleString('pt-BR')} palavras por dia.`}
+            {(p.settings.bookGoal ?? 0) === 0 ? ' Defina a meta total na Oficina do texto para o cálculo.' : ''}
+          </p>
+        )}
+      </div>
+    );
+  };
+
+  const renderSinopse = () => {
+    const doc = outlineDocument(p);
+    return (
+      <div className="content-page">
+        {toolBack('Sinopse do livro')}
+        <p className="muted small">A estrutura inteira com a sinopse de cada cena, para apresentar o livro ou rever o arco de uma vez.</p>
+        <div className="goal-row">
+          <button className="btn" onClick={() => downloadFile(`${slugify(p.title)}-sinopse.txt`, doc.txt, 'text/plain;charset=utf-8')}>Baixar .txt</button>
+          <button className="btn" onClick={() => downloadFile(`${slugify(p.title)}-sinopse.md`, doc.markdown, 'text/markdown;charset=utf-8')}>Baixar .md</button>
+        </div>
+        <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit', marginTop: 16 }}>{doc.txt}</pre>
+      </div>
+    );
+  };
+
   const renderWritingTool = (view: ToolView): ReactNode => {
     if (view === 'estatisticas') return renderStats();
     if (view === 'sprint') return renderSprint();
@@ -2766,6 +3069,11 @@ function Workspace(props: WorkspaceProps) {
     if (view === 'presenca') return renderPresence();
     if (view === 'leitura') return renderListen();
     if (view === 'oficina') return renderOficina();
+    if (view === 'quadro') return renderQuadro();
+    if (view === 'consistencia') return renderConsistencia();
+    if (view === 'nomes') return renderNomes();
+    if (view === 'prazo') return renderPrazo();
+    if (view === 'sinopse') return renderSinopse();
     return null;
   };
 
@@ -2828,6 +3136,13 @@ function Workspace(props: WorkspaceProps) {
         <select value={scene.status === 'final' ? 'pronto' : scene.status} onChange={(e) => setSceneStatus(e.target.value as SceneStatus)}>
           {STATUS_OPTIONS.map((k) => <option key={k} value={k}>{STATUS_LABELS[k]}</option>)}
         </select>
+        <label>Linhas narrativas da cena</label>
+        <input defaultValue={(scene.tags ?? []).join(', ')} placeholder="Ex.: romance, mistério, passado"
+          aria-label="Linhas narrativas da cena, separadas por vírgula"
+          onBlur={(e) => update((proj) => ({
+            ...proj,
+            nodes: proj.nodes.map((n) => (n.id === scene.id ? { ...n, tags: parseTags(e.target.value) } : n)),
+          }))} />
         <button className="sheet-item" onClick={() => update((proj) => ({
           ...proj,
           nodes: proj.nodes.map((n) => (n.id === scene.id ? { ...n, startingPoint: !n.startingPoint } : n)),
@@ -3231,8 +3546,8 @@ function Workspace(props: WorkspaceProps) {
       )}
       <nav className="bottom-nav" aria-label="Navegação do livro">
         {([
-          ['estrutura', Layers, 'Estrutura'],
           ['editor', PenLine, 'Editor'],
+          ['estrutura', Layers, 'Estrutura'],
           ['fichas', User, 'Fichas'],
           ['ferramentas', Wrench, 'Ferramentas'],
         ] as [Tab, LucideIcon, string][]).map(([key, Icon, label]) => (
@@ -3288,7 +3603,7 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
 
   if (props.toolView === 'fichas') return <>{props.renderCards()}</>;
   if (props.toolView === 'revisao') return <>{props.renderReview()}</>;
-  if (['estatisticas', 'sprint', 'analise', 'presenca', 'leitura', 'oficina'].includes(props.toolView)) {
+  if (['estatisticas', 'sprint', 'analise', 'presenca', 'leitura', 'oficina', 'quadro', 'consistencia', 'nomes', 'prazo', 'sinopse'].includes(props.toolView)) {
     return <>{props.renderWritingTool(props.toolView)}</>;
   }
 
@@ -3319,8 +3634,9 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
         <input value={p.author} onChange={(e) => update((proj) => ({ ...proj, author: e.target.value }))} />
         <label>Tipo de escrita</label>
         <p className="muted small" style={{ margin: '0 0 8px' }}>
-          Um ou mais gêneros. Ajusta as ferramentas em destaque e os nomes
-          usados ao criar itens novos — não apaga nem altera o texto.
+          Um ou mais gêneros. Só identifica o livro e dá os nomes usados
+          ao criar itens novos — as ferramentas são as mesmas para todos
+          os gêneros, e mudar não apaga nem altera o texto.
         </p>
         <GenrePicker value={normalizeGenres(p.genres)}
           onChange={(genres) => update((proj) => ({ ...proj, genres }))} />
@@ -3730,6 +4046,9 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
       tools: [
         { key: 'estatisticas', icon: BarChart3, title: 'Estatísticas', desc: 'Palavras por dia, ritmo e meta diária' },
         { key: 'sprint', icon: Timer, title: 'Sprint de escrita', desc: 'Sessão cronometrada com meta de palavras' },
+        { key: 'quadro', icon: LayoutGrid, title: 'Quadro de cenas', desc: 'Cartões das cenas e linhas narrativas' },
+        { key: 'nomes', icon: Sparkles, title: 'Nomes e entrevista', desc: 'Gerador de nomes e entrevista do personagem' },
+        { key: 'prazo', icon: CalendarClock, title: 'Prazo do livro', desc: 'Data para terminar e palavras por dia' },
       ],
     },
     {
@@ -3740,6 +4059,8 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
         { key: 'presenca', icon: Users, title: 'Presença na história', desc: 'Onde cada personagem e local aparece' },
         { key: 'leitura', icon: Volume2, title: 'Leitura em voz alta', desc: 'Ouvir a cena para revisar pelo ouvido' },
         { key: 'oficina', icon: Wrench, title: 'Oficina do texto', desc: 'Leitura, diálogo, ritmo, meta e nomes sem ficha' },
+        { key: 'consistencia', icon: ListChecks, title: 'Consistência e estilo', desc: 'Pendências, grafias, estilo e legibilidade' },
+        { key: 'sinopse', icon: FileText, title: 'Sinopse do livro', desc: 'Estrutura com sinopse de cada cena' },
         { key: 'buscar', icon: Search, title: 'Buscar e substituir', desc: 'No texto de todas as cenas' },
         { key: 'versoes', icon: History, title: 'Versões e backup', desc: 'Histórico de versões e backup .scriptor', count: p.versions.length },
         { key: 'exportar', icon: Download, title: 'Exportar', desc: 'PDF, EPUB, DOCX, HTML e mais' },
@@ -3773,9 +4094,6 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
                   <span className="card-title">{tool.title}</span>
                   <span className="card-desc" style={{ display: 'block' }}>{tool.desc}</span>
                 </span>
-                {bookGenres(p.genres).featuredTools.has(tool.key) && (
-                  <span className="genre-badge">Para o seu gênero</span>
-                )}
                 {tool.count !== undefined && <span className="count-badge">{tool.count}</span>}
                 <ChevronRight className="index-chevron" size={18} strokeWidth={2} aria-hidden="true" />
               </button>

@@ -1,3 +1,4 @@
+import { normalizeTags } from './features';
 import type { AppState, Project } from './types';
 import { BOOK_FONTS, emptyState } from './types';
 import { sanitizeSceneHtml } from './text';
@@ -54,10 +55,13 @@ export function normalizeProject(raw: unknown): Project | null {
       bookGoal: typeof settings.bookGoal === 'number' && settings.bookGoal > 0
         ? Math.round(settings.bookGoal)
         : undefined,
+      deadline: typeof settings.deadline === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(settings.deadline)
+        ? settings.deadline
+        : undefined,
     },
     nodes: asArray<Project['nodes'][number]>(p.nodes)
       .filter((n) => n && typeof n.id === 'string' && typeof n.title === 'string')
-      .map((n) => ({ ...n, content: typeof n.content === 'string' ? sanitizeSceneHtml(n.content) : '' })),
+      .map((n) => ({ ...n, content: typeof n.content === 'string' ? sanitizeSceneHtml(n.content) : '', tags: normalizeTags(n.tags) })),
     cards: asArray<Project['cards'][number]>(p.cards)
       .filter((c) => c && typeof c.title === 'string')
       .map((c) => ({

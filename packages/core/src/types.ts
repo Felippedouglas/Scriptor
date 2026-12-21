@@ -1,4 +1,5 @@
-import { bookGenres, normalizeGenres, type GenreId } from './genres';
+import { normalizeGenres, type GenreId } from './genres';
+import { bookLayout, buildLayout, type LayoutId } from './layouts';
 
 export type { GenreId };
 
@@ -16,6 +17,8 @@ export interface BookSettings {
   dailyGoal?: number;
   /** Meta total de palavras do livro (0.9.0); ausente/0 = sem meta. */
   bookGoal?: number;
+  /** Data-alvo para terminar o livro (0.11.0), AAAA-MM-DD. */
+  deadline?: string;
 }
 
 /** Palavras acrescentadas num dia (estatísticas de escrita, 0.8.0). */
@@ -38,6 +41,8 @@ export interface BookNode {
   notes?: string;
   /** Cena marcada como ponto de partida da história. */
   startingPoint?: boolean;
+  /** Linhas narrativas/etiquetas da cena (0.11.0). */
+  tags?: string[];
 }
 
 export interface Card {
@@ -152,36 +157,11 @@ export function createProject(
   title: string,
   author = '',
   genres: GenreId[] = [],
-  applyGenreTemplate = true,
+  layoutId: LayoutId = 'romance-classico',
 ): Project {
   const now = nowIso();
-  const chosen = normalizeGenres(genres);
-  const view = bookGenres(chosen);
-  const main = view.main;
-  const chapter = (t: string, order: number): BookNode => ({
-    id: uid(), parentId: null, type: 'chapter', title: t,
-    content: '', status: 'rascunho', order,
-  });
-  const scene = (parentId: string | null, t: string, order: number): BookNode => ({
-    id: uid(), parentId, type: 'scene', title: t,
-    content: '<p></p>', status: 'rascunho', order,
-  });
-  let nodes: BookNode[];
-  if (!applyGenreTemplate || main.structure === 'capitulos-cenas') {
-    const c = chapter('Capítulo 1', 0);
-    nodes = [c, scene(c.id, 'Cena 1', 0)];
-  } else if (main.structure === 'poemas') {
-    const c = chapter('Poema 1', 0);
-    nodes = [c, scene(c.id, 'Texto', 0)];
-  } else if (main.structure === 'textos') {
-    nodes = [scene(null, 'Texto 1', 0)];
-  } else {
-    const c = chapter('Capítulo 1', 0);
-    nodes = [c, scene(c.id, 'Introdução', 0), scene(c.id, 'Desenvolvimento', 1)];
-  }
-  const starterNotes = applyGenreTemplate
-    ? [...new Set(view.profiles.flatMap((g) => g.starterNotes))]
-    : [];
+  const layout = bookLayout(layoutId);
+  const { nodes, cards } = buildLayout(layout, uid, now);
   return {
     id: uid(),
     title: title.trim() || 'Sem título',
@@ -193,20 +173,16 @@ export function createProject(
     deletedAt: null,
     settings: {
       font: 'Georgia', fontSize: 18, indent: 'medio',
-      ...(applyGenreTemplate && view.suggestedGoal > 0
-        ? { bookGoal: view.suggestedGoal } : {}),
+      ...(layout.suggestedGoal > 0 ? { bookGoal: layout.suggestedGoal } : {}),
     },
     nodes,
-    cards: starterNotes.map((t) => ({
-      id: uid(), type: 'nota' as CardType, title: t, body: '',
-      linkedSceneIds: [], updatedAt: now,
-    })),
+    cards,
     events: [],
     trash: [],
     versions: [],
     reviewMarks: [],
     writingDays: [],
-    genres: chosen,
+    genres: normalizeGenres(genres),
   };
 }
 

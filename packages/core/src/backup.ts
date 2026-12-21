@@ -1,3 +1,4 @@
+import { normalizeTags } from './features';
 import type { Card, Project, TimelineEvent, TrashItem, VersionSnapshot } from './types';
 import { BOOK_FONTS, nowIso, uid } from './types';
 import { sanitizeSceneHtml, slugify } from './text';
@@ -94,6 +95,7 @@ function validateProject(v: unknown): Project {
         ? p.settings!.indent : 'medio',
       dailyGoal: typeof p.settings?.dailyGoal === 'number' && p.settings.dailyGoal > 0 ? Math.round(p.settings.dailyGoal) : undefined,
       bookGoal: typeof p.settings?.bookGoal === 'number' && p.settings.bookGoal > 0 ? Math.round(p.settings.bookGoal) : undefined,
+      deadline: typeof p.settings?.deadline === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.settings.deadline) ? p.settings.deadline : undefined,
     },
     nodes: p.nodes.map((n, i) => ({
       id: n.id,
@@ -104,6 +106,7 @@ function validateProject(v: unknown): Project {
       status: ['ideia', 'revisao', 'pronto', 'final'].includes(n.status) ? n.status : 'rascunho',
       notes: typeof n.notes === 'string' ? n.notes : undefined,
       startingPoint: n.startingPoint === true ? true : undefined,
+      tags: normalizeTags(n.tags),
       order: typeof n.order === 'number' ? n.order : i,
     })),
     cards: normalizeCards(p.cards),

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GOOGLE_DESKTOP_REDIRECT_URI, isDesktopApp } from '../src/drive';
+import { APP_VERSION } from '../src/updates';
 
 const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../src/ui/App.tsx', import.meta.url), 'utf8');
@@ -81,6 +82,6 @@ describe('navegação do PC e janela (0.6.4)', () => {
 
   it('desktop abre maximizado e na versão atual', () => {
     expect(tauriConf.app.windows[0].maximized).toBe(true);
-    expect(tauriConf.version).toBe('0.10.0');
+    expect(tauriConf.version).toBe(APP_VERSION);
   });
 });
