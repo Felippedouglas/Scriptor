@@ -2,246 +2,296 @@ name: Scriptor CI, Release e Pages
 'on':
   push:
     branches:
-    - main
+      - main
   pull_request: null
   workflow_dispatch: null
 permissions:
   contents: read
 concurrency:
-  group: release-v0.8.2
+  group: release-v0.9.0
   cancel-in-progress: false
 env:
   VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
-  SCRIPTOR_VERSION: '0.8.2'
+  SCRIPTOR_VERSION: '0.9.0'
 jobs:
   web:
     name: Versão web (ZIP)
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
-    - uses: actions/setup-node@v4
-      with:
-        node-version: 24
-        cache: npm
-    - run: npm ci
-    - run: npm test
-    - run: npm run build
-    - name: Compactar o PWA
-      run: 'mkdir -p release-assets
-
-        cd apps/web/dist
-
-        zip -r ../../../release-assets/Scriptor-${SCRIPTOR_VERSION}-web.zip .
-
-        '
-    - uses: actions/upload-artifact@v4
-      with:
-        name: release-web
-        path: release-assets/
-        if-no-files-found: error
-    if: github.event_name != 'pull_request'
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Compactar o PWA
+        run: |
+          mkdir -p release-assets
+          cd apps/web/dist
+          zip -r ../../../release-assets/Scriptor-${SCRIPTOR_VERSION}-web.zip .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-web
+          path: release-assets/
+          if-no-files-found: error
   desktop:
     name: Desktop (${{ matrix.platform }})
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
         include:
-        - platform: windows-latest
-          bundles: nsis
-          args: ''
-          rust-targets: ''
-        - platform: ubuntu-22.04
-          bundles: appimage,deb
-          args: ''
-          rust-targets: ''
-        - platform: macos-latest
-          bundles: dmg
-          args: --target universal-apple-darwin
-          rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+          - platform: windows-latest
+            bundles: nsis
+            args: ''
+            rust-targets: ''
+          - platform: ubuntu-22.04
+            bundles: appimage,deb
+            args: ''
+            rust-targets: ''
     runs-on: ${{ matrix.platform }}
     steps:
-    - uses: actions/checkout@v4
-    - uses: actions/setup-node@v4
-      with:
-        node-version: 24
-        cache: npm
-    - name: Dependências do Tauri no Linux
-      if: matrix.platform == 'ubuntu-22.04'
-      run: "sudo apt-get update\nsudo apt-get install -y libwebkit2gtk-4.1-dev build-essential\
-        \ \\\n  curl wget file libxdo-dev libssl-dev \\\n  libayatana-appindicator3-dev\
-        \ librsvg2-dev patchelf\n"
-    - uses: dtolnay/rust-toolchain@stable
-      with:
-        targets: ${{ matrix.rust-targets }}
-    - uses: Swatinem/rust-cache@v2
-      with:
-        workspaces: apps/desktop/src-tauri
-    - run: npm ci
-    - name: Gerar ícones do desktop a partir do SVG
-      run: npm run icons:desktop
-    - name: Compilar e gerar instaladores (Tauri)
-      working-directory: apps/desktop
-      run: npm --prefix ../.. run tauri --workspace=@scriptor/desktop -- build --bundles
-        ${{ matrix.bundles }} ${{ matrix.args }}
-    - name: Separar os instaladores com nome final
-      shell: bash
-      run: "mkdir -p release-assets\nbundle=$(find apps/desktop/src-tauri/target -type\
-        \ d -name bundle | head -n 1)\necho \"Pasta de instaladores: $bundle\"\ncase\
-        \ \"$RUNNER_OS\" in\n  Windows)\n    cp \"$bundle\"/nsis/*-setup.exe release-assets/Scriptor-${SCRIPTOR_VERSION}-windows-setup.exe\n\
-        \    ;;\n  Linux)\n    cp \"$bundle\"/appimage/*.AppImage release-assets/Scriptor-${SCRIPTOR_VERSION}-linux.AppImage\n\
-        \    cp \"$bundle\"/deb/*.deb release-assets/Scriptor-${SCRIPTOR_VERSION}-linux.deb\n    ;;\n\
-        \  macOS)\n    cp \"$bundle\"/dmg/*.dmg release-assets/Scriptor-${SCRIPTOR_VERSION}-macos.dmg\n\
-        \    ;;\nesac\nls -la release-assets\n"
-    - uses: actions/upload-artifact@v4
-      with:
-        name: release-desktop-${{ matrix.platform }}
-        path: release-assets/
-        if-no-files-found: error
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Dependências do Tauri no Linux
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential \
+            curl wget file libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev patchelf
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-targets }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+      - run: npm ci
+      - name: Gerar ícones do desktop a partir do SVG
+        run: npm run icons:desktop
+      - name: Compilar e gerar instaladores (Tauri)
+        working-directory: apps/desktop
+        run: npm --prefix ../.. run tauri --workspace=@scriptor/desktop -- build --bundles ${{ matrix.bundles }} ${{ matrix.args }}
+      - name: Separar os instaladores com nome final
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          bundle=$(find apps/desktop/src-tauri/target -type d -name bundle | head -n 1)
+          echo "Pasta de instaladores: $bundle"
+          case "$RUNNER_OS" in
+            Windows)
+              cp "$bundle"/nsis/*-setup.exe release-assets/Scriptor-${SCRIPTOR_VERSION}-windows-setup.exe
+              ;;
+            Linux)
+              cp "$bundle"/appimage/*.AppImage release-assets/Scriptor-${SCRIPTOR_VERSION}-linux.AppImage
+              cp "$bundle"/deb/*.deb release-assets/Scriptor-${SCRIPTOR_VERSION}-linux.deb
+              ;;
+          esac
+          ls -la release-assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-desktop-${{ matrix.platform }}
+          path: release-assets/
+          if-no-files-found: error
+  desktop-macos:
+    name: Desktop (macOS)
     if: github.event_name != 'pull_request'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+      - run: npm ci
+      - name: Gerar ícones do desktop a partir do SVG
+        run: npm run icons:desktop
+      - name: Compilar e gerar instalador (Tauri)
+        working-directory: apps/desktop
+        run: npm --prefix ../.. run tauri --workspace=@scriptor/desktop -- build --bundles dmg --target universal-apple-darwin
+      - name: Separar o instalador com nome final
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          bundle=$(find apps/desktop/src-tauri/target -type d -name bundle | head -n 1)
+          echo "Pasta de instaladores: $bundle"
+          cp "$bundle"/dmg/*.dmg release-assets/Scriptor-${SCRIPTOR_VERSION}-macos.dmg
+          ls -la release-assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-desktop-macos
+          path: release-assets/
+          if-no-files-found: error
   android:
     name: Android (APK)
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
-    - uses: actions/setup-node@v4
-      with:
-        node-version: 24
-        cache: npm
-    - uses: actions/setup-java@v4
-      with:
-        distribution: temurin
-        java-version: '21'
-    - name: Instalar plataforma Android 37 e aceitar licenças
-      run: |
-                export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-                SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-                yes | "$SDKMANAGER" --licenses > /dev/null || true
-                "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0"
-    - run: npm ci
-    - run: npm run build
-    - name: Gerar ícones do Android a partir do SVG
-      run: npm run icons:android
-    - name: Sincronizar o projeto Android (Capacitor)
-      working-directory: apps/mobile
-      run: npx cap sync android
-    - uses: gradle/actions/setup-gradle@v4
-      with:
-        gradle-version: 9.8.2
-    - name: Gerar o Gradle Wrapper
-      working-directory: apps/mobile/android
-      run: gradle wrapper --gradle-version 9.8.2
-    - name: Preparar assinatura estável do APK
-      env:
-        ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      run: python3 scripts/generate-keystore.py "$RUNNER_TEMP/scriptor-release.p12"
-    - name: Compilar o APK
-      working-directory: apps/mobile/android
-      env:
-        ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/scriptor-release.p12
-        ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-        ANDROID_KEY_ALIAS: scriptor
-      run: ./gradlew assembleRelease
-    - name: Separar o APK com nome final
-      run: "mkdir -p release-assets\ncp apps/mobile/android/app/build/outputs/apk/release/app-release.apk\
-        \ \\\n  release-assets/Scriptor-${SCRIPTOR_VERSION}-android.apk\nls -la release-assets\n"
-    - uses: actions/upload-artifact@v4
-      with:
-        name: release-android
-        path: release-assets/
-        if-no-files-found: error
-    if: github.event_name != 'pull_request'
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Instalar plataforma Android 37 e aceitar licenças
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0"
+      - run: npm ci
+      - run: npm run build
+      - name: Gerar ícones do Android a partir do SVG
+        run: npm run icons:android
+      - name: Sincronizar o projeto Android (Capacitor)
+        working-directory: apps/mobile
+        run: npx cap sync android
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.8.2
+      - name: Gerar o Gradle Wrapper
+        working-directory: apps/mobile/android
+        run: gradle wrapper --gradle-version 9.8.2
+      - name: Preparar assinatura estável do APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: python3 scripts/generate-keystore.py "$RUNNER_TEMP/scriptor-release.p12"
+      - name: Compilar o APK
+        working-directory: apps/mobile/android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/scriptor-release.p12
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: scriptor
+        run: ./gradlew assembleRelease
+      - name: Separar o APK com nome final
+        run: |
+          mkdir -p release-assets
+          cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk \
+            release-assets/Scriptor-${SCRIPTOR_VERSION}-android.apk
+          ls -la release-assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: release-assets/
+          if-no-files-found: error
   publish:
-    name: Publicar release v0.8.2
+    name: Publicar release v0.9.0
     needs:
-    - web
-    - desktop
-    - android
-    if: always() && needs.web.result == 'success' && needs.desktop.result == 'success' && github.event_name != 'pull_request'
-  
+      - web
+      - desktop
+      - android
+    if: always() && needs.web.result == 'success' && needs.desktop.result == 'success' && needs.android.result == 'success' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-    - uses: actions/download-artifact@v4
-      with:
-        path: release-assets
-        merge-multiple: true
-    - name: Listar arquivos da release
-      run: ls -la release-assets
-    - uses: softprops/action-gh-release@v2
-      with:
-        tag_name: v0.8.2
-        name: Scriptor v0.8.2
-        fail_on_unmatched_files: true
-        files: release-assets/*
-        body: "**Scriptor — Estúdio de Escrita**: aplicativo para escrever\nlivros,\
-          \ com biblioteca, estrutura de partes, capítulos e\ncenas, editor, fichas\
-          \ de personagens e locais, linha do\ntempo, salvamento automático, backup e sincronização no Google Drive de cada usuário e exportação em PDF, EPUB e DOCX.\n\n## Novidades da 0.8.2\n
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Listar arquivos da release (sem o macOS, que entra depois)
+        run: |
+          rm -f release-assets/*.dmg
+          ls -la release-assets
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.9.0
+          name: Scriptor v0.9.0
+          fail_on_unmatched_files: true
+          files: release-assets/*
+          body: |
+            **Scriptor — Estúdio de Escrita**: aplicativo para escrever livros, com biblioteca, estrutura de partes, capítulos e cenas, editor, fichas de personagens e locais, linha do tempo, salvamento automático, backup e sincronização no Google Drive de cada usuário e exportação em PDF, EPUB e DOCX.
 
-- Fichas com Nova ficha só dentro de cada grupo e tipo automático pela aba;\n
-- Análise de texto em cartões compactos;
-- Configurações em grade moderna com detalhes ao passar o mouse no PC;
-- Conta e Google Drive enxugado, com Sincronizar principal e Baixar/Enviar/Escolher agrupados.\n
-\n
-\n
-\n
- \n
+            ## Novidades da 0.9.0
 
-## Qual arquivo\
-          \ baixar\n\n- **Windows** — `Scriptor-0.8.2-windows-setup.exe`: execute o\n  instalador.\
-          \ Se o Windows mostrar o aviso de editor\n  desconhecido (\"O Windows protegeu\
-          \ o seu PC\"), clique em\n  **Mais informações** e depois em **Executar\
-          \ assim mesmo**\n  (o instalador ainda não tem assinatura digital).\n- **Linux**\
-          \ — `Scriptor-0.8.2-linux.AppImage` (dê permissão de\n  execução e abra, sem instalar)\
-          \ ou `Scriptor-0.8.2-linux.deb`\n  (Debian/Ubuntu).\n- **macOS** — `Scriptor-0.8.2-macos.dmg`:\
-          \ abra e arraste o Scriptor\n  para Aplicativos. Na primeira abertura, se\
-          \ o macOS\n  bloquear, clique com o botão direito no aplicativo e\n  escolha\
-          \ **Abrir**.\n- **Android** — `Scriptor-0.8.2-android.apk`: abra o arquivo no\n\
-          \  celular e permita a instalação de aplicativos de fora da\n  loja quando\
-          \ o Android pedir.\n- **Navegador** — `Scriptor-0.8.2-web.zip`: versão web (PWA)\
-          \ para\n  hospedar em qualquer site estático. Também é possível usar\n \
-          \ direto pelo GitHub Pages deste repositório e instalar pelo\n  navegador,\
-          \ com uso offline depois da primeira visita.\n"
+            - Histórico de versões automático: guarda o livro quando a escrita pausa, com resumo do que mudou;
+            - Arquivo próprio .scriptor para backup e Google Drive (arquivos .json antigos continuam funcionando);
+            - Oficina do texto: tempo de leitura, diálogo e narração, ritmo por capítulo, nomes sem ficha e meta do livro;
+            - Configurações mais espaçosas, com detalhes só ao passar o mouse, e descrições claras;
+            - Nova capa para livros sem capa, tutorial de primeiro acesso e nome só Scriptor.
+
+            ## Qual arquivo baixar
+
+            - **Windows** — `Scriptor-0.9.0-windows-setup.exe`: execute o instalador. Se o Windows mostrar o aviso de editor desconhecido ("O Windows protegeu o seu PC"), clique em **Mais informações** e depois em **Executar assim mesmo** (o instalador ainda não tem assinatura digital).
+            - **Linux** — `Scriptor-0.9.0-linux.AppImage` (dê permissão de execução e abra, sem instalar) ou `Scriptor-0.9.0-linux.deb` (Debian/Ubuntu).
+            - **macOS** — `Scriptor-0.9.0-macos.dmg`: abra e arraste o Scriptor para Aplicativos. Na primeira abertura, se o macOS bloquear, clique com o botão direito no aplicativo e escolha **Abrir**.
+            - **Android** — `Scriptor-0.9.0-android.apk`: abra o arquivo no celular e permita a instalação de aplicativos de fora da loja quando o Android pedir.
+            - **Navegador** — `Scriptor-0.9.0-web.zip`: versão web (PWA) para hospedar em qualquer site estático. Também é possível usar direto pelo GitHub Pages deste repositório e instalar pelo navegador, com uso offline depois da primeira visita.
+  publish-macos:
+    name: Anexar macOS à release v0.9.0
+    needs:
+      - desktop-macos
+      - publish
+    if: always() && needs.desktop-macos.result == 'success' && needs.publish.result == 'success' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-desktop-macos
+          path: release-assets
+      - name: Listar o arquivo do macOS
+        run: ls -la release-assets
+      - name: Anexar o .dmg à release v0.9.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v0.9.0 release-assets/*.dmg --repo ${{ github.repository }} --clobber
   deploy:
     name: Publicar PWA
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-    - uses: actions/checkout@v4
-    - uses: actions/setup-node@v4
-      with:
-        node-version: 24
-        cache: npm
-    - run: npm ci
-    - name: Build web com base do GitHub Pages
-      run: npm run build
-      env:
-        VITE_BASE: /Scriptor/
-        VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
-    - uses: actions/configure-pages@v5
-      with:
-        enablement: true
-    - uses: actions/upload-pages-artifact@v3
-      with:
-        path: apps/web/dist
-    - id: deployment
-      uses: actions/deploy-pages@v4
-    if: github.event_name != 'pull_request'
     permissions:
       contents: read
       pages: write
       id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Build web com base do GitHub Pages
+        run: npm run build
+        env:
+          VITE_BASE: /Scriptor/
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: apps/web/dist
+      - id: deployment
+        uses: actions/deploy-pages@v4
   test-build:
     name: Testes e build web
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
-    - uses: actions/setup-node@v4
-      with:
-        node-version: 24
-        cache: npm
-    - run: npm ci
-    - run: npm test
-    - run: npm run build
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
