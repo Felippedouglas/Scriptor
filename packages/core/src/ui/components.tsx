@@ -291,8 +291,10 @@ export function Sheet({
                 }}
               >
                 {Icon && <Icon className="sheet-item-icon" size={18} strokeWidth={2} aria-hidden="true" />}
-                <span className="sheet-item-label">{item.label}</span>
-                {item.detail && <span className="sheet-item-detail">{item.detail}</span>}
+                <span className="sheet-item-text">
+                  <span className="sheet-item-label">{item.label}</span>
+                  {item.detail && <span className="sheet-item-detail">{item.detail}</span>}
+                </span>
                 {item.checked && <span className="sheet-item-check" aria-hidden="true">✓</span>}
               </button>
             );

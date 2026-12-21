@@ -18,7 +18,7 @@ function book(): Project {
 
 describe('0.12.0 páginas do livro', () => {
   it('versão é 0.12.0', () => {
-    expect(APP_VERSION).toBe('0.12.0');
+    expect(APP_VERSION).toBe('0.12.1');
   });
 
   it('páginas de abertura entram antes e as de encerramento depois', () => {

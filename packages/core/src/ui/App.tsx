@@ -211,22 +211,35 @@ function NewBookModal({ onClose, onCreate }: {
             <span className="layout-preview" aria-hidden="true">
               {l.structure.length === 0
                 ? <span className="layout-preview-empty">Página em branco</span>
-                : l.structure.flatMap((node) => [
-                  <span key={node.title} className={`layout-line ${node.type}`}>{node.title}</span>,
-                  ...(node.children ?? []).map((child) => (
-                    <span key={`${node.title}-${child.title}`} className={`layout-line ${child.type} indent`}>
-                      {child.title}
-                    </span>
-                  )),
-                ])}
+                : (() => {
+                  const lines = l.structure.flatMap((node) => [
+                    { key: node.title, cls: `layout-line layout-${node.type}`, text: node.title },
+                    ...(node.children ?? []).flatMap((child) => [
+                      { key: `${node.title}-${child.title}`, cls: `layout-line layout-${child.type} indent`, text: child.title },
+                      ...((child as { children?: { title: string; type: string }[] }).children ?? []).map((g) => (
+                        { key: `${child.title}-${g.title}`, cls: `layout-line layout-${g.type} indent-2`, text: g.title }
+                      )),
+                    ]),
+                  ]);
+                  const shown = lines.slice(0, 6);
+                  return [
+                    ...shown.map((ln) => <span key={ln.key} className={ln.cls}>{ln.text}</span>),
+                    ...(lines.length > shown.length
+                      ? [<span key="more" className="layout-line layout-more">+{lines.length - shown.length} itens</span>]
+                      : []),
+                  ];
+                })()}
             </span>
-            <span className="layout-card-title">{l.label}</span>
-            <span className="layout-card-hint">{l.hint}</span>
-            {l.suggestedGoal > 0 && (
-              <span className="layout-card-goal">
-                Meta sugerida: {l.suggestedGoal.toLocaleString('pt-BR')} palavras
-              </span>
-            )}
+            <span className="layout-card-text">
+              <span className="layout-card-title">{l.label}</span>
+              <span className="layout-card-hint">{l.hint}</span>
+              {l.suggestedGoal > 0 && (
+                <span className="layout-card-goal">
+                  Meta sugerida: {l.suggestedGoal.toLocaleString('pt-BR')} palavras
+                </span>
+              )}
+            </span>
+            {layoutId === l.id && <span className="layout-card-check" aria-hidden="true">✓</span>}
           </button>
         ))}
       </div>
@@ -2423,9 +2436,9 @@ function Workspace(props: WorkspaceProps) {
           }><Plus size={20} strokeWidth={1.9} aria-hidden="true" /></button>
       </div>
       {orderedNodes(p.nodes).map((node) => (
-        <div key={node.id} className={`tree-row ${node.type}${scene?.id === node.id ? ' selected' : ''}`}
+        <div key={node.id} className={`tree-row tree-${node.type}${scene?.id === node.id ? ' selected' : ''}`}
           style={{ paddingLeft: 8 + depthOf(node) * 14 }}>
-          <span className={`tree-type-icon ${node.type}`} aria-hidden="true">
+          <span className={`tree-type-icon tree-${node.type}`} aria-hidden="true">
             {node.type === 'page' ? <Book size={15} strokeWidth={2} />
               : node.type === 'part' ? <Layers size={15} strokeWidth={2} />
               : node.type === 'chapter'
