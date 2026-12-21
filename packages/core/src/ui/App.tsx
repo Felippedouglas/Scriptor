@@ -53,7 +53,7 @@ import {
 } from '../extras';
 import { openExportedFile, releaseExportedFile, saveExportedFile } from '../files';
 import {
-  GoogleDriveClient, decideSync, formatLastSync, getGoogleClientId, isNativeApp,
+  GoogleDriveClient, decideSync, formatLastSync, getGoogleClientId, isDriveLoginCancelled, isNativeApp,
   planDriveTransfer, readStoredDriveAccount,
   type DriveAccount, type DriveBackupFile, type DriveTransferDirection, type SyncBaseline,
 } from '../drive';
@@ -828,6 +828,30 @@ export function App({ storage }: { storage?: StorageAdapter }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [driveClientId, drivePrefs.connected]);
 
+  /** Cancela um login do Drive em andamento e destrava a interface. */
+  const cancelDriveLogin = (): boolean =>
+    driveClient.current?.cancelPendingLogin() ?? false;
+
+  /* Sessão o mais permanente possível: renova em silêncio pouco antes
+     de o token vencer, enquanto o app está aberto. Na web e no
+     Android a renovação silenciosa costuma funcionar sem tela; no
+     computador o Google exige a aba do navegador, então lá a
+     reconexão só acontece no próximo uso do Drive, já com a conta
+     indicada para pular a escolha de conta. */
+  useEffect(() => {
+    if (!driveConnected || !driveClientId) return;
+    const client = driveClient.current;
+    if (!client) return;
+    const ms = client.msUntilTokenExpiry();
+    if (ms === null) return;
+    const timer = window.setTimeout(() => {
+      void client.connect(false).then((ok) => {
+        if (ok) setDriveAccount(client.account);
+      }).catch(() => undefined);
+    }, Math.max(5_000, ms - 5 * 60_000));
+    return () => window.clearTimeout(timer);
+  }, [driveConnected, driveClientId, drivePrefs.lastSyncAt]);
+
   /**
    * Transferência com o Drive numa direção (0.8.1):
    * - 'sync': envia e recebe (comportamento de sempre);
@@ -1015,6 +1039,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
     setOverlay(
       <DriveImportModal
         onClose={closeOverlay}
+        onCancelLogin={cancelDriveLogin}
         load={async () => {
           const client = await ensureDriveClient();
           const files = await client.listBackups();
@@ -1135,6 +1160,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
             ? 'Livro excluído deste aparelho. A cópia do Drive foi mantida.'
             : 'Livro excluído deste aparelho.');
         }}
+        onCancelDriveLogin={cancelDriveLogin}
         onDeleteEverywhere={async () => {
           if (driveClientId) {
             const client = await ensureDriveClient();
@@ -1180,7 +1206,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
   /* ---------------- Configurações e conta ---------------- */
 
   const renderSettings = () => {
-    /* 0.8.2 — Configurações em grade moderna: cartões por categoria
+    /* Configurações em grade equilibrada: quatro cartões por categoria
        à esquerda e, no PC, painel de detalhes à direita que acompanha
        a opção sob o mouse ou com foco. No celular os cartões empilham
        e a descrição curta de cada opção continua visível na linha. */
@@ -1270,6 +1296,11 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                     )}
               </div>
 
+              {driveSyncingUi && (
+                <button className="btn" onClick={() => { cancelDriveLogin(); }}>
+                  Cancelar espera do login
+                </button>
+              )}
               <button className="btn primary settings-sync-main" disabled={!driveClientId || driveSyncingUi}
                 {...detail('Sincronizar agora',
                   'Deixa este aparelho e o Google Drive com os mesmos livros: envia o que você escreveu aqui e traz o que foi escrito em outro aparelho. Se o mesmo livro mudou nos dois lugares, você escolhe qual versão manter — nada é apagado sem perguntar.')}
@@ -1307,6 +1338,11 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                 </button>
               </div>
 
+              <p className="muted small">
+                A conta fica conectada neste aparelho e a sessão se renova sozinha
+                quando o Google permite; de vez em quando ele pede confirmação,
+                e nenhuma senha fica guardada no Scriptor.
+              </p>
               {row(<RefreshCw size={19} strokeWidth={2} />, 'Sincronização automática',
                 'Ao conectar e, se ligada, também após salvar.',
                 toggle(drivePrefs.autoSync, (v) => setDrivePrefs((d) => ({ ...d, autoSync: v })), 'Sincronização automática'),
@@ -1317,8 +1353,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                 'Ligado, sincronizar também manda os livros deste aparelho para o Drive, como cópia de segurança. Desligado, sincronizar só traz o que está no Drive — útil se este aparelho não deve alterar a cópia guardada.')}
             </section>
 
-            <div className="settings-grid">
-              <section className="settings-group" aria-label="Biblioteca" id="config-biblioteca">
+            <section className="settings-group settings-library" aria-label="Biblioteca" id="config-biblioteca">
                 <div className="group-label">Biblioteca</div>
                 {row(<Upload size={19} strokeWidth={2} />, 'Importar manuscrito', 'Arquivo de texto ou Markdown.',
                   <button className="btn" onClick={() => pickFile('.txt,.md,.markdown,text/plain,text/markdown', importManuscriptFile)}>Importar</button>,
@@ -1332,8 +1367,8 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                   'Livros que você excluiu ficam guardados aqui e podem voltar para a biblioteca. Eles só somem de vez quando você limpa a lixeira.')}
               </section>
 
-              <section className="settings-group" aria-label="Aparência e sobre" id="config-aparencia">
-                <div className="group-label">Aparência</div>
+            <section className="settings-group settings-appearance" aria-label="Aparência e escrita" id="config-aparencia">
+              <div className="group-label">Aparência e escrita</div>
                 <div className="list-row settings-row settings-row-stacked"
                   {...detail('Tema', 'Escolha a aparência que cansa menos a vista: escuro para escrever à noite, claro para ambientes bem iluminados. A escolha vale para todo o aplicativo e fica salva neste aparelho.')}>
                   <div className="settings-row-head">
@@ -1352,7 +1387,6 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                       onClick={() => setState((st) => ({ ...st, theme: 'dark' }))}>Escuro</button>
                   </div>
                 </div>
-                <div className="group-label">Escrita</div>
                 <div className="list-row settings-row settings-row-stacked"
                   {...detail('Largura da coluna de escrita', 'Deixa a coluna do texto mais estreita ou mais larga no editor. Coluna estreita ajuda a concentrar e revisar linha a linha; larga aproveita telas grandes. Não muda o livro nem a exportação.')}>
                   <div className="settings-row-head">
@@ -1391,8 +1425,11 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                   'Avisar se passar uma semana sem backup.',
                   toggle(appPrefs.backupReminder, (v) => setAppPrefs((x) => ({ ...x, backupReminder: v })), 'Lembrete de backup'),
                   'Se passar uma semana sem sincronizar com o Drive, o Scriptor lembra você ao abrir, para o livro não ficar só neste aparelho.')}
-                <div className="group-label">Sobre</div>
-                <div className="list-row settings-row"
+            </section>
+
+            <section className="settings-group settings-about" aria-label="Sobre o app" id="config-sobre">
+              <div className="group-label">Sobre o app</div>
+              <div className="list-row settings-row"
                   {...detail('Scriptor', `Você está usando a versão ${APP_VERSION}. Seus livros ficam salvos neste aparelho; conectar o Google Drive é opcional e serve para ter uma cópia de segurança e escrever em outro aparelho.`)}>
                   <img className="settings-logo" src={LOGO_DATA_URL} alt="Logo do Scriptor" />
                   <div className="row-main">
@@ -1417,8 +1454,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                   'Rever as principais ferramentas do aplicativo.',
                   <button className="btn" onClick={() => setShowTutorial(true)}>Ver tutorial</button>,
                   'Um passeio rápido pelas principais ferramentas: biblioteca, estrutura, editor, fichas, revisão, exportação e backup. Bom para relembrar onde fica cada coisa.')}
-              </section>
-            </div>
+            </section>
           </div>
 
           <aside className={`settings-detail${shownDetail ? ' visible' : ''}`} aria-live="polite" aria-hidden={!shownDetail}>
@@ -1427,6 +1463,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                 <div className="group-label">Detalhes</div>
                 <h2>{shownDetail.title}</h2>
                 <p>{shownDetail.body}</p>
+                <p className="settings-detail-hint">Passe o mouse sobre outra opção para ver os detalhes dela.</p>
               </div>
             )}
           </aside>
@@ -1622,19 +1659,25 @@ function DeleteBookModal(props: {
   onClose: () => void;
   onDeleteLocal: () => void;
   onDeleteEverywhere: () => Promise<void>;
+  /** Cancela o login do Drive em andamento; false se já excluindo. */
+  onCancelDriveLogin: () => boolean;
 }) {
   const [busy, setBusy] = useState<'local' | 'drive' | null>(null);
   const [error, setError] = useState('');
+  const [cancelling, setCancelling] = useState(false);
   const runDrive = async () => {
     setBusy('drive');
     setError('');
     try {
       await props.onDeleteEverywhere();
     } catch (e) {
-      setError(e instanceof Error
-        ? e.message
-        : 'Não foi possível excluir do Google Drive. O livro foi mantido.');
+      setError(isDriveLoginCancelled(e)
+        ? 'Login cancelado: o livro não foi excluído. Você pode excluir só deste aparelho ou tentar de novo.'
+        : e instanceof Error
+          ? e.message
+          : 'Não foi possível excluir do Google Drive. O livro foi mantido.');
       setBusy(null);
+      setCancelling(false);
     }
   };
   return (
@@ -1647,7 +1690,7 @@ function DeleteBookModal(props: {
         <p className="busy-line" aria-live="polite">
           <LoaderCircle className="spin" size={18} strokeWidth={2} aria-hidden="true" />
           {busy === 'drive'
-            ? 'Excluindo do Google Drive… Aguarde a conclusão.'
+            ? 'Excluindo do Google Drive… Se abrir o login do Google, conclua na aba do navegador — ou cancele aqui.'
             : 'Excluindo deste aparelho…'}
         </p>
       )}
@@ -1664,7 +1707,16 @@ function DeleteBookModal(props: {
               : 'Excluir também do Google Drive'}
           </button>
         )}
-        <button className="btn" disabled={busy !== null} onClick={props.onClose}>Cancelar</button>
+        <button className="btn" disabled={busy === 'local'} onClick={() => {
+          if (busy === 'drive') {
+            // Esperando login: cancela e destrava. Se a exclusão já
+            // começou, não há login para cancelar — avisa e aguarda.
+            if (props.onCancelDriveLogin()) setCancelling(true);
+            else setError('A exclusão já está acontecendo no Google Drive. Aguarde a conclusão.');
+          } else {
+            props.onClose();
+          }
+        }}>{busy === 'drive' ? (cancelling ? 'Cancelando…' : 'Cancelar espera') : 'Cancelar'}</button>
       </div>
     </Modal>
   );
@@ -1678,6 +1730,7 @@ interface DriveImportEntry {
 
 function DriveImportModal(props: {
   onClose: () => void;
+  onCancelLogin: () => boolean;
   load: () => Promise<{ client: GoogleDriveClient; entries: DriveImportEntry[] }>;
   isLocal: (projectId: string) => boolean;
   onImport: (client: GoogleDriveClient, file: DriveBackupFile) => Promise<void>;
@@ -1711,7 +1764,14 @@ function DriveImportModal(props: {
 
   return (
     <Modal title="Importar do Google Drive" onClose={props.onClose}>
-      {phase === 'loading' && <p className="muted">Conectando ao Google Drive…</p>}
+      {phase === 'loading' && (
+        <>
+          <p className="muted">Conectando ao Google Drive… Se abrir o login do Google, conclua na aba do navegador — ou cancele aqui.</p>
+          <div className="modal-actions">
+            <button className="btn" onClick={() => { props.onCancelLogin(); props.onClose(); }}>Cancelar</button>
+          </div>
+        </>
+      )}
       {phase === 'error' && (
         <>
           <p className="muted" style={{ overflowWrap: 'anywhere' }}>{error}</p>

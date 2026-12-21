@@ -92,7 +92,13 @@ aparece como lembrada. **Desconectar** apaga o token guardado e esquece
 a conta neste aparelho. Nenhuma senha é guardada, e sem um servidor
 próprio o Google não emite token de renovação permanente para este
 fluxo — por isso a renovação silenciosa é o máximo de persistência
-possível em cada plataforma. Restaurar a sessão não sincroniza
+possível em cada plataforma. Com o aplicativo aberto, a renovação
+silenciosa é tentada pouco antes de o token vencer, e o login no
+computador já indica a conta conhecida para o Google pular a escolha
+de conta. Se a pessoa fechar a aba/janela do login ou tocar em
+**Cancelar espera**, o Scriptor destrava na hora, avisa que nada foi
+alterado e continua utilizável — a espera pelo login tem limite de
+2 minutos. Restaurar a sessão não sincroniza
 sozinho: a sincronização continua ao conectar manualmente, pelo botão
 **Sincronizar** ou pela sincronização automática opcional.
 

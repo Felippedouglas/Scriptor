@@ -1572,3 +1572,66 @@ input[type='checkbox'] { min-height: 0; padding: 0; }
   .layout-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .layout-preview { flex-basis: 118px; }
 }
+
+/* ===== 0.12.2: Configurações equilibradas =====
+   Quatro cartões proporcionais (Conta e Drive, Biblioteca,
+   Aparência e escrita, Sobre o app). No PC largo, grade 2×2 com
+   pares de altura parecida: Drive × Aparência e escrita na
+   primeira linha, Biblioteca × Sobre o app na segunda — sem
+   cartão gigante ao lado de um curto nem espaço morto embaixo.
+   Em telas médias os cartões empilham em largura confortável e
+   o painel Detalhes continua só com hover/foco, em altura total,
+   com a dica ancorada embaixo para não virar um vazio. */
+.settings-page { max-width: 1440px; }
+.settings-main {
+  display: grid; grid-template-columns: minmax(0, 1fr);
+  gap: 20px; align-items: stretch;
+}
+.settings-main .settings-group {
+  display: flex; flex-direction: column; margin-top: 0;
+  padding: 12px 20px 16px; border-radius: 20px;
+}
+.settings-main .settings-group .group-label { margin: 8px 2px 8px; flex: none; }
+.settings-main .settings-group .list-row { padding: 14px 10px; }
+.settings-drive .settings-account { padding: 10px 8px; }
+.settings-drive .settings-sync-main { margin: 4px 0 10px; min-height: 46px; }
+.settings-drive .settings-tile { padding: 13px 8px 11px; border-radius: 16px; }
+.settings-drive > .muted { margin: 8px 2px 2px; line-height: 1.55; }
+.settings-detail-card { display: flex; flex-direction: column; }
+.settings-detail-hint {
+  margin-top: auto; padding-top: 16px;
+  border-top: 1px solid var(--border);
+  color: var(--dim); font-size: 13px; line-height: 1.55;
+}
+@media (min-width: 900px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr) 320px; gap: 24px; }
+  .settings-detail {
+    top: 20px;
+    height: calc(100dvh - var(--safe-top) - 64px);
+  }
+  .settings-detail-card { padding: 24px 24px 22px; }
+}
+@media (min-width: 1240px) {
+  .settings-main { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
+  .settings-drive { grid-column: 1; grid-row: 1; }
+  .settings-appearance { grid-column: 2; grid-row: 1; }
+  .settings-library { grid-column: 1; grid-row: 2; }
+  .settings-about { grid-column: 2; grid-row: 2; }
+  /* Linhas dividem a altura do cartão: pares alinhados embaixo,
+     sem sobra vazia no fim do cartão mais curto. */
+  .settings-main .settings-group > .list-row { flex: 1 1 auto; }
+  .settings-row .btn { min-width: 104px; }
+}
+@media (min-width: 1600px) {
+  .settings-page { max-width: 1480px; }
+  .settings-layout { grid-template-columns: minmax(0, 1fr) 340px; }
+}
+@media (max-width: 899px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); }
+  .settings-detail { display: none; }
+}
+@media (max-width: 560px) {
+  .settings-main { gap: 16px; }
+  .settings-main .settings-group { padding: 8px 14px 12px; border-radius: 18px; }
+  .settings-main .settings-group .list-row { padding: 13px 6px; }
+}

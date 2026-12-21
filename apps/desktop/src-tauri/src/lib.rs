@@ -10,6 +10,10 @@ use tauri::{AppHandle, Emitter, Manager, State};
 /// Estado do download de atualização (cancelamento pela interface).
 struct DownloadState(Arc<AtomicBool>);
 
+/// Estado do login do Google no desktop (cancelamento pela interface:
+/// fechar a aba do navegador não pode deixar o app esperando).
+struct LoginState(Arc<AtomicBool>);
+
 /// Pasta temporária (cache do aplicativo) dos instaladores de
 /// atualização: não polui a pasta Downloads da pessoa, igual ao
 /// celular. Limpa ao abrir o aplicativo e antes de cada download.
@@ -345,8 +349,22 @@ color:#ece7db;display:flex;align-items:center;justify-content:center;height:100v
 /// próprio Google recomenda para aplicativos de computador. Devolve
 /// { accessToken, expiresIn } para a interface guardar a sessão igual
 /// às outras plataformas.
+/// Cancela o login do Google em andamento, liberando a porta de
+/// retorno para a próxima tentativa.
 #[tauri::command]
-async fn google_desktop_login(client_id: String, scope: String) -> Result<serde_json::Value, String> {
+fn google_desktop_login_cancel(state: State<'_, LoginState>) {
+    state.0.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+async fn google_desktop_login(
+    state: State<'_, LoginState>,
+    client_id: String,
+    scope: String,
+    login_hint: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let cancelled = state.0.clone();
+    cancelled.store(false, Ordering::SeqCst);
     tauri::async_runtime::spawn_blocking(move || -> Result<serde_json::Value, String> {
         let listener = TcpListener::bind(("127.0.0.1", GOOGLE_LOOPBACK_PORT)).map_err(|_| {
             format!(
@@ -357,21 +375,33 @@ async fn google_desktop_login(client_id: String, scope: String) -> Result<serde_
             .set_nonblocking(true)
             .map_err(|e| e.to_string())?;
         let state = random_state();
+        // Conta já conhecida (login_hint): o Google pula a escolha de
+        // conta e, com a sessão dele ativa, costuma pedir só a
+        // confirmação — sem digitar senha de novo.
+        let hint = login_hint
+            .filter(|value| !value.trim().is_empty())
+            .map(|value| format!("&login_hint={}", percent_encode(value.trim())))
+            .unwrap_or_default();
         let url = format!(
-            "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=token&scope={}&state={}&include_granted_scopes=true",
+            "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=token&scope={}&state={}&include_granted_scopes=true{}",
             percent_encode(&client_id),
             percent_encode(GOOGLE_REDIRECT_URI),
             percent_encode(&scope),
             percent_encode(&state),
+            hint,
         );
         open_in_system_browser(&url)?;
 
-        let deadline = Instant::now() + Duration::from_secs(180);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
+            if cancelled.load(Ordering::SeqCst) {
+                return Err("Login cancelado.".to_string());
+            }
             if Instant::now() > deadline {
-                return Err(format!(
-                    "O login não foi concluído no navegador. Se o Google mostrou erro de redirecionamento (redirect_uri_mismatch), cadastre o endereço {GOOGLE_REDIRECT_URI} nos URIs de redirecionamento autorizados do cliente OAuth Web (ver docs/GOOGLE-DRIVE.md) e tente de novo."
-                ));
+                return Err(
+                    "O login não foi concluído no navegador (a aba pode ter sido fechada). Nada foi alterado; conecte quando quiser. Se o Google mostrou erro de redirecionamento (redirect_uri_mismatch), cadastre o endereço de retorno no cliente OAuth Web (ver docs/GOOGLE-DRIVE.md)."
+                        .to_string(),
+                );
             }
             let (mut stream, _) = match listener.accept() {
                 Ok(pair) => pair,
@@ -655,6 +685,7 @@ pub fn run() {
     prepare_webview_for_current_version();
     tauri::Builder::default()
         .manage(DownloadState(Arc::new(AtomicBool::new(false))))
+        .manage(LoginState(Arc::new(AtomicBool::new(false))))
         .setup(|app| {
             // Instalador da atualização anterior já cumpriu o papel:
             // limpa o cache para não acumular arquivos.
@@ -667,7 +698,8 @@ pub fn run() {
             open_update,
             save_export_file,
             open_export_file,
-            google_desktop_login
+            google_desktop_login,
+            google_desktop_login_cancel
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o Scriptor");

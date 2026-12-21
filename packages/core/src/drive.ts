@@ -42,6 +42,31 @@ import {
  *   não emite refresh token para este fluxo).
  */
 
+/**
+ * Login cancelado pela pessoa (fechou a aba/janela do Google ou tocou
+ * em Cancelar no Scriptor) ou não concluído dentro do limite. Quem
+ * chama deve destravar a interface e avisar, sem tratar como erro
+ * grave nem repetir o login sozinho.
+ */
+export class DriveLoginCancelledError extends Error {
+  constructor(message = 'Login cancelado. Nada foi alterado; você pode continuar usando o Scriptor e conectar quando quiser.') {
+    super(message);
+    this.name = 'DriveLoginCancelledError';
+  }
+}
+
+export function isDriveLoginCancelled(error: unknown): boolean {
+  return error instanceof DriveLoginCancelledError
+    || (error instanceof Error && error.name === 'DriveLoginCancelledError');
+}
+
+/** Limite da espera pelo login interativo: fechou a aba, não trava. */
+export const DRIVE_LOGIN_TIMEOUT_MS = 120_000;
+/** Limite das tentativas silenciosas (sem tela), bem mais curto. */
+const DRIVE_SILENT_TIMEOUT_MS = 15_000;
+/** Limite de cada chamada à API do Drive, para nada esperar para sempre. */
+const DRIVE_REQUEST_TIMEOUT_MS = 30_000;
+
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 /** Escopos pedidos no login: Drive (arquivos do app) + identidade básica. */
 export const GOOGLE_SCOPES = [DRIVE_SCOPE, 'openid', 'profile', 'email'];
@@ -74,7 +99,7 @@ declare global {
               access_token?: string; expires_in?: number; error?: string;
             }) => void;
             error_callback?: (error: { type?: string }) => void;
-          }): { requestAccessToken(options?: { prompt?: string }): void };
+          }): { requestAccessToken(options?: { prompt?: string; hint?: string }): void };
           revoke(token: string, done?: () => void): void;
         };
       };
@@ -306,8 +331,16 @@ function loadGoogleIdentityServices(): Promise<void> {
     const script = document.createElement('script');
     script.src = 'https://accounts.google.com/gsi/client';
     script.async = true;
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error('Não foi possível carregar o acesso ao Google.'));
+    const timer = setTimeout(() => {
+      gisPromise = null;
+      reject(new Error('Não foi possível carregar o acesso ao Google. Confira a conexão e tente de novo.'));
+    }, DRIVE_SILENT_TIMEOUT_MS);
+    script.onload = () => { clearTimeout(timer); resolve(); };
+    script.onerror = () => {
+      clearTimeout(timer);
+      gisPromise = null;
+      reject(new Error('Não foi possível carregar o acesso ao Google.'));
+    };
     document.head.appendChild(script);
   });
   return gisPromise;
@@ -374,7 +407,10 @@ function storeDriveAccount(account: DriveAccount | null): void {
 
 export class GoogleDriveClient {
   private token: string | null = null;
+  private tokenExpiresAt: number | null = readStoredToken()?.expiresAt ?? null;
   private folderId: string | null = null;
+  /** Rejeições dos logins em andamento, para o botão Cancelar destravar. */
+  private pendingLoginRejects = new Set<(error: Error) => void>();
   private accountInfo: DriveAccount | null = readStoredDriveAccount();
 
   constructor(private clientId: string) {
@@ -384,6 +420,61 @@ export class GoogleDriveClient {
 
   get connected(): boolean {
     return this.token !== null;
+  }
+
+  /** Há um login aguardando a pessoa concluir (aba/janela do Google)? */
+  get loginPending(): boolean {
+    return this.pendingLoginRejects.size > 0;
+  }
+
+  /** Ms até o token vencer (null sem token): para renovar antes. */
+  msUntilTokenExpiry(): number | null {
+    if (!this.token || !this.tokenExpiresAt) return null;
+    return this.tokenExpiresAt - Date.now();
+  }
+
+  /**
+   * Cancela o login em andamento: a espera termina na hora com
+   * DriveLoginCancelledError e a interface destrava, mesmo que a
+   * aba/janela do Google continue aberta. No desktop também avisa o
+   * lado nativo para liberar a porta de retorno. Devolve false se
+   * não havia login esperando (ex.: a exclusão já estava acontecendo).
+   */
+  cancelPendingLogin(): boolean {
+    if (this.pendingLoginRejects.size === 0) return false;
+    const rejects = [...this.pendingLoginRejects];
+    this.pendingLoginRejects.clear();
+    for (const reject of rejects) reject(new DriveLoginCancelledError());
+    const tauri = tauriInvoke();
+    if (tauri) {
+      void tauri.core.invoke('google_desktop_login_cancel').catch(() => undefined);
+    }
+    return true;
+  }
+
+  /**
+   * Espera um login com limite de tempo e cancelamento. Sem isto,
+   * fechar a aba do Google deixava a promessa pendurada e o app
+   * travado esperando para sempre (foi o bug da exclusão no PC).
+   */
+  private withLoginGuard<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const cancel = (error: Error) => { cleanup(); reject(error); };
+      const timer = setTimeout(() => {
+        cancel(new DriveLoginCancelledError(
+          'O login não foi concluído (a aba do Google pode ter sido fechada). Nada foi alterado; conecte quando quiser.',
+        ));
+      }, timeoutMs);
+      const cleanup = () => {
+        clearTimeout(timer);
+        this.pendingLoginRejects.delete(cancel);
+      };
+      this.pendingLoginRejects.add(cancel);
+      promise.then(
+        (value) => { cleanup(); resolve(value); },
+        (error: unknown) => { cleanup(); reject(error instanceof Error ? error : new Error(String(error))); },
+      );
+    });
   }
 
   /** Foto, nome e e-mail da conta conectada (quando conhecidos). */
@@ -401,9 +492,12 @@ export class GoogleDriveClient {
   private async fetchAccount(): Promise<boolean> {
     if (!this.token) return false;
     try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), DRIVE_SILENT_TIMEOUT_MS);
       const response = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
         headers: { Authorization: `Bearer ${this.token}` },
-      });
+        signal: controller.signal,
+      }).finally(() => clearTimeout(timer));
       if (!response.ok) return false;
       const data = (await response.json()) as {
         name?: string; email?: string; picture?: string;
@@ -421,7 +515,8 @@ export class GoogleDriveClient {
 
   private saveToken(token: string, expiresAt?: number): void {
     this.token = token;
-    storeToken(token, expiresAt ?? Date.now() + 55 * 60_000);
+    this.tokenExpiresAt = expiresAt ?? Date.now() + 55 * 60_000;
+    storeToken(token, this.tokenExpiresAt);
   }
 
   /**
@@ -439,6 +534,7 @@ export class GoogleDriveClient {
         const ok = await this.fetchAccount();
         if (!ok && interactive) {
           this.token = null;
+          this.tokenExpiresAt = null;
           clearStoredToken();
         } else {
           return true;
@@ -450,14 +546,15 @@ export class GoogleDriveClient {
     const stored = readStoredToken();
     if (stored) {
       this.token = stored.token;
+      this.tokenExpiresAt = stored.expiresAt;
       if (!this.accountInfo) void this.fetchAccount();
       return true;
     }
     const socialLogin = window.Capacitor?.Plugins?.SocialLogin;
     if (isNativeApp() && socialLogin) {
-      await socialLogin.initialize({
+      await this.withLoginGuard(socialLogin.initialize({
         google: { webClientId: this.clientId, mode: 'online' },
-      });
+      }), DRIVE_SILENT_TIMEOUT_MS);
       // Renovação silenciosa pela sessão já autorizada no aparelho.
       const silent = await this.nativeSilentToken(socialLogin);
       if (silent) {
@@ -466,9 +563,18 @@ export class GoogleDriveClient {
         return true;
       }
       if (!interactive) return false;
-      const login = await socialLogin.login({
+      const login = await this.withLoginGuard(socialLogin.login({
         provider: 'google',
         options: { scopes: GOOGLE_SCOPES },
+      }), DRIVE_LOGIN_TIMEOUT_MS).catch((error: unknown) => {
+        // Fechar/cancelar a tela nativa do Google é cancelamento,
+        // não erro de configuração.
+        if (!isDriveLoginCancelled(error)
+          && error instanceof Error
+          && /cancel|dismiss|closed|user.?denied/i.test(error.message)) {
+          throw new DriveLoginCancelledError();
+        }
+        throw error;
       });
       const access = login.result?.accessToken;
       if (!access?.token) {
@@ -522,18 +628,18 @@ export class GoogleDriveClient {
     if (!socialLogin?.getAuthorizationCode) return null;
     try {
       if (socialLogin.isLoggedIn) {
-        const { isLoggedIn } = await socialLogin.isLoggedIn({ provider: 'google' });
+        const { isLoggedIn } = await this.withLoginGuard(socialLogin.isLoggedIn({ provider: 'google' }), DRIVE_SILENT_TIMEOUT_MS);
         if (!isLoggedIn) return null;
       }
-      const first = await socialLogin.getAuthorizationCode({ provider: 'google' });
+      const first = await this.withLoginGuard(socialLogin.getAuthorizationCode({ provider: 'google' }), DRIVE_SILENT_TIMEOUT_MS);
       if (first.accessToken) return first.accessToken;
       // Token vencido: o plugin renova e tentamos de novo uma vez.
       if (socialLogin.refresh) {
-        await socialLogin.refresh({
+        await this.withLoginGuard(socialLogin.refresh({
           provider: 'google',
           options: { scopes: GOOGLE_SCOPES },
-        });
-        const second = await socialLogin.getAuthorizationCode({ provider: 'google' });
+        }), DRIVE_SILENT_TIMEOUT_MS);
+        const second = await this.withLoginGuard(socialLogin.getAuthorizationCode({ provider: 'google' }), DRIVE_SILENT_TIMEOUT_MS);
         return second.accessToken ?? null;
       }
       return null;
@@ -547,15 +653,31 @@ export class GoogleDriveClient {
     const tauri = tauriInvoke();
     if (!tauri) throw new Error('Login do Google indisponível nesta instalação.');
     try {
-      const result = await tauri.core.invoke<{ accessToken: string; expiresIn?: number }>(
-        'google_desktop_login',
-        { clientId: this.clientId, scope: GOOGLE_SCOPES.join(' ') },
+      const result = await this.withLoginGuard(
+        tauri.core.invoke<{ accessToken: string; expiresIn?: number }>(
+          'google_desktop_login',
+          {
+            clientId: this.clientId,
+            scope: GOOGLE_SCOPES.join(' '),
+            // Conta já conhecida: o Google pula a escolha de conta e
+            // costuma pedir só a confirmação, sem senha de novo.
+            loginHint: this.accountInfo?.email ?? undefined,
+          },
+        ),
+        DRIVE_LOGIN_TIMEOUT_MS,
       );
       if (!result.accessToken) {
         throw new Error('O Google não devolveu o acesso ao Drive. Tente conectar de novo.');
       }
       return { token: result.accessToken, expiresIn: result.expiresIn };
     } catch (error) {
+      if (isDriveLoginCancelled(error)) throw error;
+      const raw = error instanceof Error ? error.message : String(error);
+      if (/login cancelado|não foi concluído/i.test(raw)) {
+        throw new DriveLoginCancelledError(
+          'O login não foi concluído (a aba do Google pode ter sido fechada). Nada foi alterado; conecte quando quiser.',
+        );
+      }
       // O comando Rust já devolve mensagem clara e acionável; garante
       // a dica do cadastro do redirect (causa do redirect_uri_mismatch).
       const message = error instanceof Error ? error.message : String(error);
@@ -568,10 +690,13 @@ export class GoogleDriveClient {
   }
 
   private async webToken(interactive: boolean): Promise<{ token: string; expiresIn?: number }> {
-    await loadGoogleIdentityServices();
+    await this.withLoginGuard(
+      loadGoogleIdentityServices(),
+      interactive ? DRIVE_LOGIN_TIMEOUT_MS : DRIVE_SILENT_TIMEOUT_MS,
+    );
     const oauth2 = window.google?.accounts.oauth2;
     if (!oauth2) throw new Error('Acesso ao Google indisponível neste navegador.');
-    return new Promise((resolve, reject) => {
+    return this.withLoginGuard(new Promise((resolve, reject) => {
       const client = oauth2.initTokenClient({
         client_id: this.clientId,
         scope: GOOGLE_SCOPES.join(' '),
@@ -585,15 +710,21 @@ export class GoogleDriveClient {
             ));
           }
         },
-        error_callback: (error) => reject(new Error(
-          `A janela de login do Google foi fechada ou bloqueada${error.type ? ` (${error.type})` : ''}. ` +
-          'Permita janelas pop-up para este site e tente conectar de novo.',
-        )),
+        error_callback: (error) => reject(error.type === 'popup_closed'
+          ? new DriveLoginCancelledError()
+          : new Error(
+            `A janela de login do Google foi fechada ou bloqueada${error.type ? ` (${error.type})` : ''}. ` +
+            'Permita janelas pop-up para este site e tente conectar de novo.',
+          )),
       });
       // 'none' = renovação silenciosa: sem tela; se precisar de
       // interação, o Google devolve erro e a pessoa toca em Conectar.
-      client.requestAccessToken(interactive ? {} : { prompt: 'none' });
-    });
+      // Conta já conhecida: pula a escolha de conta quando o Google
+      // permite, reduzindo o login a uma confirmação.
+      client.requestAccessToken(interactive
+        ? (this.accountInfo?.email ? { hint: this.accountInfo.email } : {})
+        : { prompt: 'none' });
+    }), interactive ? DRIVE_LOGIN_TIMEOUT_MS : DRIVE_SILENT_TIMEOUT_MS);
   }
 
   disconnect(): void {
@@ -612,6 +743,7 @@ export class GoogleDriveClient {
       } catch { /* já desconectado localmente */ }
     }
     this.token = null;
+    this.tokenExpiresAt = null;
     this.folderId = null;
     this.accountInfo = null;
     clearStoredToken();
@@ -620,14 +752,28 @@ export class GoogleDriveClient {
 
   private async request(path: string, init: RequestInit = {}, retried = false): Promise<Response> {
     if (!this.token) throw new Error('Google Drive não conectado.');
-    const response = await fetch(path, {
-      ...init,
-      headers: { Authorization: `Bearer ${this.token}`, ...(init.headers ?? {}) },
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), DRIVE_REQUEST_TIMEOUT_MS);
+    let response: Response;
+    try {
+      response = await fetch(path, {
+        ...init,
+        signal: controller.signal,
+        headers: { Authorization: `Bearer ${this.token}`, ...(init.headers ?? {}) },
+      });
+    } catch (error) {
+      if (controller.signal.aborted) {
+        throw new Error('O Google Drive demorou demais para responder. Confira a conexão e tente de novo.');
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
     if (response.status === 401) {
       // Token vencido no meio do uso: renova em silêncio e repete uma vez.
       const previous = this.token;
       this.token = null;
+      this.tokenExpiresAt = null;
       clearStoredToken();
       if (!retried && (await this.connect(false).catch(() => false)) && this.token !== previous) {
         return this.request(path, init, true);
