@@ -204,16 +204,17 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
+          pattern: release-*
       - name: Listar arquivos da release (sem o macOS, que entra depois)
         run: |
-          rm -f release-assets/*.dmg
+          rm -f release-assets/Scriptor-*.dmg
           ls -la release-assets
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v0.12.5
           name: Scriptor v0.12.5
           fail_on_unmatched_files: true
-          files: release-assets/*
+          files: release-assets/Scriptor-*
           body: |
             **Scriptor**: aplicativo para escrever livros, com biblioteca, estrutura de partes, capítulos e cenas, editor, fichas de personagens e locais, linha do tempo, salvamento automático, backup e sincronização no Google Drive de cada usuário e exportação em PDF, EPUB e DOCX.
 
@@ -249,7 +250,7 @@ jobs:
       - name: Anexar o .dmg à release v0.12.5
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload v0.12.5 release-assets/*.dmg --repo ${{ github.repository }} --clobber
+        run: gh release upload v0.12.5 release-assets/Scriptor-*.dmg --repo ${{ github.repository }} --clobber
   deploy:
     name: Publicar PWA
     if: github.event_name != 'pull_request'
