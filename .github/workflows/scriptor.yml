@@ -8,11 +8,11 @@ name: Scriptor CI, Release e Pages
 permissions:
   contents: read
 concurrency:
-  group: release-v0.12.4
+  group: release-v0.12.5
   cancel-in-progress: false
 env:
   VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
-  SCRIPTOR_VERSION: '0.12.4'
+  SCRIPTOR_VERSION: '0.12.5'
 jobs:
   web:
     name: Versão web (ZIP)
@@ -190,7 +190,7 @@ jobs:
           path: release-assets/
           if-no-files-found: error
   publish:
-    name: Publicar release v0.12.4
+    name: Publicar release v0.12.5
     needs:
       - web
       - desktop
@@ -210,29 +210,28 @@ jobs:
           ls -la release-assets
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.12.4
-          name: Scriptor v0.12.4
+          tag_name: v0.12.5
+          name: Scriptor v0.12.5
           fail_on_unmatched_files: true
           files: release-assets/*
           body: |
             **Scriptor**: aplicativo para escrever livros, com biblioteca, estrutura de partes, capítulos e cenas, editor, fichas de personagens e locais, linha do tempo, salvamento automático, backup e sincronização no Google Drive de cada usuário e exportação em PDF, EPUB e DOCX.
 
-            ## Novidades da 0.12.4
+            ## Novidades da 0.12.5
 
-            - No Android, a exportação agora salva o arquivo diretamente na pasta Downloads;
-            - Ao concluir a exportação, a tela de conclusão mostra onde o arquivo foi salvo, com as opções Abrir, Compartilhar e Abrir pasta do arquivo;
-            - No desktop, a exportação não sobrescreve um arquivo existente;             
-            - O backup agora é salvo em arquivo `.json`.
-
+            - Os rótulos das páginas ficam fora da exportação;
+            - A exportação agora inclui o número de página;
+            - O sumário agora mostra as páginas.
+            
             ## Qual arquivo baixar
 
-            - **Windows** — `Scriptor-0.12.4-windows-setup.exe`: execute o instalador. Se o Windows mostrar o aviso de editor desconhecido ("O Windows protegeu o seu PC"), clique em **Mais informações** e depois em **Executar assim mesmo** (o instalador ainda não tem assinatura digital).
-            - **Linux** — `Scriptor-0.12.4-linux.AppImage` (dê permissão de execução e abra, sem instalar) ou `Scriptor-0.12.4-linux.deb` (Debian/Ubuntu).
-            - **macOS** — `Scriptor-0.12.4-macos.dmg`: abra e arraste o Scriptor para Aplicativos. Na primeira abertura, se o macOS bloquear, clique com o botão direito no aplicativo e escolha **Abrir**.
-            - **Android** — `Scriptor-0.12.4-android.apk`: abra o arquivo no celular e permita a instalação de aplicativos de fora da loja quando o Android pedir.
-            - **Navegador** — `Scriptor-0.12.4-web.zip`: versão web (PWA) para hospedar em qualquer site estático. Também é possível usar direto pelo GitHub Pages deste repositório e instalar pelo navegador, com uso offline depois da primeira visita.
+            - **Windows** — `Scriptor-0.12.5-windows-setup.exe`: execute o instalador. Se o Windows mostrar o aviso de editor desconhecido ("O Windows protegeu o seu PC"), clique em **Mais informações** e depois em **Executar assim mesmo** (o instalador ainda não tem assinatura digital).
+            - **Linux** — `Scriptor-0.12.5-linux.AppImage` (dê permissão de execução e abra, sem instalar) ou `Scriptor-0.12.5-linux.deb` (Debian/Ubuntu).
+            - **macOS** — `Scriptor-0.12.5-macos.dmg`: abra e arraste o Scriptor para Aplicativos. Na primeira abertura, se o macOS bloquear, clique com o botão direito no aplicativo e escolha **Abrir**.
+            - **Android** — `Scriptor-0.12.5-android.apk`: abra o arquivo no celular e permita a instalação de aplicativos de fora da loja quando o Android pedir.
+            - **Navegador** — `Scriptor-0.12.5-web.zip`: versão web (PWA) para hospedar em qualquer site estático. Também é possível usar direto pelo GitHub Pages deste repositório e instalar pelo navegador, com uso offline depois da primeira visita.
   publish-macos:
-    name: Anexar macOS à release v0.12.4
+    name: Anexar macOS à release v0.12.5
     needs:
       - desktop-macos
       - publish
@@ -247,10 +246,10 @@ jobs:
           path: release-assets
       - name: Listar o arquivo do macOS
         run: ls -la release-assets
-      - name: Anexar o .dmg à release v0.12.4
+      - name: Anexar o .dmg à release v0.12.5
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload v0.12.4 release-assets/*.dmg --repo ${{ github.repository }} --clobber
+        run: gh release upload v0.12.5 release-assets/*.dmg --repo ${{ github.repository }} --clobber
   deploy:
     name: Publicar PWA
     if: github.event_name != 'pull_request'
