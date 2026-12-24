@@ -161,11 +161,62 @@ fn save_export_file(app: AppHandle, file_name: String, base64: String) -> Result
         .path()
         .download_dir()
         .unwrap_or_else(|_| std::env::temp_dir());
-    let target = dir.join(&safe_name);
+    // Não sobrescreve exportação anterior: "livro.pdf", "livro (1).pdf"…
+    let mut target = dir.join(&safe_name);
+    if target.exists() {
+        let stem = Path::new(&safe_name)
+            .file_stem()
+            .map(|v| v.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "livro".to_string());
+        let ext = Path::new(&safe_name)
+            .extension()
+            .map(|v| format!(".{}", v.to_string_lossy()))
+            .unwrap_or_default();
+        let mut i = 1;
+        loop {
+            target = dir.join(format!("{stem} ({i}){ext}"));
+            if !target.exists() {
+                break;
+            }
+            i += 1;
+        }
+    }
     let bytes = decode_base64(&base64)?;
     std::fs::write(&target, bytes)
         .map_err(|e| format!("Não foi possível salvar o arquivo exportado: {e}"))?;
     Ok(target.to_string_lossy().into_owned())
+}
+
+/// Mostra o arquivo exportado na pasta, já selecionado quando possível.
+#[tauri::command]
+fn reveal_export_file(path: String) -> Result<(), String> {
+    let file = Path::new(&path);
+    if !file.exists() {
+        return Err("Arquivo exportado não encontrado.".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{path}"))
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .args(["-R", &path])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let dir = file.parent().unwrap_or(file);
+        std::process::Command::new("xdg-open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Abre o arquivo exportado com o aplicativo padrão do sistema.
@@ -698,6 +749,7 @@ pub fn run() {
             open_update,
             save_export_file,
             open_export_file,
+            reveal_export_file,
             google_desktop_login,
             google_desktop_login_cancel
         ])

@@ -6,7 +6,7 @@ import {
 
 describe('nome de arquivo no Drive', () => {
   it('é estável por id do livro e reversível', () => {
-    expect(driveFileName('abc123')).toBe('scriptor-abc123.scriptor');
+    expect(driveFileName('abc123')).toBe('scriptor-abc123.json');
     expect(projectIdFromDriveFileName('scriptor-abc123.json')).toBe('abc123');
     expect(projectIdFromDriveFileName('outro.json')).toBeNull();
     expect(projectIdFromDriveFileName('scriptor-abc123.txt')).toBeNull();

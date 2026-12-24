@@ -10,7 +10,7 @@ const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
 // seções uma abaixo da outra, sem grade.
 describe('0.12.3 — Configurações simples, sem grade nem dicas', () => {
   it('versão 0.12.3', () => {
-    expect(APP_VERSION).toBe('0.12.3');
+    expect(APP_VERSION).toBe('0.12.4');
   });
 
   it('sem painel Detalhes, estado de hover ou textos de dica', () => {

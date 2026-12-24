@@ -13,32 +13,29 @@ import { normalizeGlossary, normalizePromises, normalizeResearch } from './extra
  * exportação/importação manual e na sincronização com o Google Drive de
  * cada usuário (ponto de extensão: ver docs/ARQUITETURA.md).
  *
- * Desde a 0.9.0 o arquivo tem extensão própria, `.scriptor` (o conteúdo
- * continua sendo o JSON versionado abaixo, com o histórico/versões do
- * livro dentro). Backups antigos `.json` continuam sendo importados —
- * a leitura é pelo conteúdo, não pela extensão.
+ * A extensão é `.json` (o conteúdo é o JSON versionado abaixo, com o
+ * histórico/versões do livro dentro). A leitura é pelo conteúdo.
  */
 
-/** Extensão do arquivo próprio do Scriptor (backup exportado e Drive). */
-export const BACKUP_EXTENSION = '.scriptor';
-/** Extensão dos backups antigos, ainda aceita na importação. */
-export const LEGACY_BACKUP_EXTENSION = '.json';
-/** Tipo MIME do arquivo `.scriptor` (JSON por dentro). */
-export const BACKUP_MIME_TYPE = 'application/vnd.scriptor.project+json';
-/** Valor para o atributo `accept` do seletor de arquivo de importação. */
-export const BACKUP_ACCEPT =
-  `${BACKUP_EXTENSION},${LEGACY_BACKUP_EXTENSION},${BACKUP_MIME_TYPE},application/json`;
+/** Extensão do backup (exportado e Drive). */
+export const BACKUP_EXTENSION = '.json';
+/** Tipo MIME do arquivo de backup. */
+export const BACKUP_MIME_TYPE = 'application/json';
+/** Valor para o atributo `accept` do seletor de importação de backup.
+ * Amplo de propósito: no Android o seletor filtra por tipo MIME e
+ * extensões desconhecidas ficam cinzas. Quem valida é o conteúdo
+ * (parseBackup). */
+export const BACKUP_ACCEPT = '*/*';
 
-/** Nome sugerido do backup exportado: `<titulo>-backup.scriptor`. */
+/** Nome sugerido do backup exportado: `<titulo>-backup.json`. */
 export function backupFileName(project: Pick<Project, 'title'> | string): string {
   const title = typeof project === 'string' ? project : project.title;
   return `${slugify(title) || 'livro'}-backup${BACKUP_EXTENSION}`;
 }
 
-/** Verdadeiro para nomes de backup novos (`.scriptor`) e antigos (`.json`). */
+/** Verdadeiro para nomes de backup (`.json`). */
 export function isBackupFileName(name: string): boolean {
-  const lower = name.trim().toLowerCase();
-  return lower.endsWith(BACKUP_EXTENSION) || lower.endsWith(LEGACY_BACKUP_EXTENSION);
+  return name.trim().toLowerCase().endsWith(BACKUP_EXTENSION);
 }
 export interface ScriptorBackup {
   format: 'scriptor-backup';
@@ -200,8 +197,7 @@ function normalizeVersions(raw: unknown): VersionSnapshot[] {
 }
 
 /**
- * Lê e valida o conteúdo de um backup (`.scriptor` novo ou `.json`
- * antigo — o conteúdo é o mesmo JSON versionado). Lança Error com
+ * Lê e valida o conteúdo de um backup `.json`. Lança Error com
  * mensagem neutra se inválido.
  */
 export function parseBackup(json: string): Project {

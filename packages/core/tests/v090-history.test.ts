@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  BACKUP_ACCEPT, BACKUP_EXTENSION, LEGACY_BACKUP_EXTENSION, backupFileName,
+  BACKUP_ACCEPT, BACKUP_EXTENSION, backupFileName,
   isBackupFileName, parseBackup, serializeBackup,
 } from '../src/backup';
 import {
-  GoogleDriveClient, driveFileName, isLegacyDriveFileName, legacyDriveFileName,
+  GoogleDriveClient, driveFileName,
   mergeDriveBackups, projectIdFromDriveFileName,
 } from '../src/drive';
 import {
@@ -27,20 +27,18 @@ function bookWithText(words: number): Project {
   return p;
 }
 
-describe('arquivo próprio .scriptor (0.9.0)', () => {
-  it('backup exportado usa .scriptor e a importação aceita .json antigo', () => {
-    expect(BACKUP_EXTENSION).toBe('.scriptor');
-    expect(LEGACY_BACKUP_EXTENSION).toBe('.json');
-    expect(backupFileName(bookWithText(3))).toBe('meu-livro-backup.scriptor');
-    expect(backupFileName('Sem Título!')).toContain('.scriptor');
-    expect(isBackupFileName('meu-livro-backup.scriptor')).toBe(true);
+describe('backup .json (0.12.4)', () => {
+  it('backup exportado usa .json', () => {
+    expect(BACKUP_EXTENSION).toBe('.json');
+    expect(backupFileName(bookWithText(3))).toBe('meu-livro-backup.json');
+    expect(backupFileName('Sem Título!')).toContain('.json');
     expect(isBackupFileName('meu-livro-backup.json')).toBe(true);
     expect(isBackupFileName('meu-livro-backup.txt')).toBe(false);
-    expect(BACKUP_ACCEPT).toContain('.scriptor');
-    expect(BACKUP_ACCEPT).toContain('.json');
+    // 0.12.4: accept amplo (seletor do Android filtra por MIME); valida o conteúdo.
+    expect(BACKUP_ACCEPT).toBe('*/*');
   });
 
-  it('lê backup antigo (.json) e preserva histórico com tipo e resumo', () => {
+  it('lê backup .json e preserva histórico com tipo e resumo', () => {
     const p = bookWithText(10);
     const auto = createVersionSnapshot(p, {
       kind: 'automatica', summary: '+10 palavras em Cena 3',
@@ -79,36 +77,25 @@ describe('arquivo próprio .scriptor (0.9.0)', () => {
   });
 });
 
-describe('nome no Drive: .scriptor novo, .json antigo reconhecido', () => {
-  it('gera o nome novo e reconhece os dois na leitura', () => {
-    expect(driveFileName('abc123')).toBe('scriptor-abc123.scriptor');
-    expect(legacyDriveFileName('abc123')).toBe('scriptor-abc123.json');
-    expect(projectIdFromDriveFileName('scriptor-abc123.scriptor')).toBe('abc123');
+describe('nome no Drive: scriptor-<id>.json', () => {
+  it('gera o nome e reconhece na leitura', () => {
+    expect(driveFileName('abc123')).toBe('scriptor-abc123.json');
     expect(projectIdFromDriveFileName('scriptor-abc123.json')).toBe('abc123');
-    expect(projectIdFromDriveFileName('outro.scriptor')).toBeNull();
+    expect(projectIdFromDriveFileName('outro.json')).toBeNull();
     expect(projectIdFromDriveFileName('scriptor-abc123.txt')).toBeNull();
-    expect(isLegacyDriveFileName('scriptor-abc123.json')).toBe(true);
-    expect(isLegacyDriveFileName('scriptor-abc123.scriptor')).toBe(false);
   });
 
-  it('livro com arquivo antigo e novo aparece uma vez só na listagem', () => {
+  it('livro com dois arquivos aparece uma vez só, o mais recente', () => {
     const merged = mergeDriveBackups([[
-      { fileId: 'novo', projectId: 'a', name: 'scriptor-a.scriptor', modifiedTime: '2026-12-21T10:00:00Z' },
+      { fileId: 'novo', projectId: 'a', name: 'scriptor-a.json', modifiedTime: '2026-12-21T10:00:00Z' },
       { fileId: 'antigo', projectId: 'a', name: 'scriptor-a.json', modifiedTime: '2026-12-20T10:00:00Z' },
-      { fileId: 'so-antigo', projectId: 'b', name: 'scriptor-b.json', modifiedTime: '2026-12-20T10:00:00Z' },
+      { fileId: 'outro', projectId: 'b', name: 'scriptor-b.json', modifiedTime: '2026-12-20T10:00:00Z' },
     ]]);
-    expect(merged.map((f) => f.fileId).sort()).toEqual(['novo', 'so-antigo']);
-    // Empate de data: o .scriptor vence o .json.
-    const tie = mergeDriveBackups([[
-      { fileId: 'antigo', projectId: 'a', name: 'scriptor-a.json', modifiedTime: '2026-12-21T10:00:00Z' },
-      { fileId: 'novo', projectId: 'a', name: 'scriptor-a.scriptor', modifiedTime: '2026-12-21T10:00:00Z' },
-    ]]);
-    expect(tie).toHaveLength(1);
-    expect(tie[0].fileId).toBe('novo');
+    expect(merged.map((f) => f.fileId).sort()).toEqual(['novo', 'outro']);
   });
 });
 
-describe('migração do arquivo antigo no envio ao Drive', () => {
+describe('envio ao Drive atualiza o arquivo existente', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -129,7 +116,7 @@ describe('migração do arquivo antigo no envio ao Drive', () => {
     ok: true, status: 200, json: async () => data, text: async () => JSON.stringify(data),
   });
 
-  it('atualiza e renomeia o .json existente, sem criar outro arquivo', async () => {
+  it('atualiza o arquivo existente, sem criar outro', async () => {
     const p = bookWithText(3);
     const calls: { url: string; init?: RequestInit }[] = [];
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -142,14 +129,14 @@ describe('migração do arquivo antigo no envio ao Drive', () => {
     });
     const client = connectedClient(fetchMock);
     const sent = await client.uploadBackup(p, 'arquivo-antigo');
-    expect(sent.name).toBe(`scriptor-${p.id}.scriptor`);
+    expect(sent.name).toBe(`scriptor-${p.id}.json`);
     const upload = calls.find((c) => c.url.includes('uploadType=multipart'))!;
     expect(upload.init?.method).toBe('PATCH');
     expect(upload.url).toContain('/files/arquivo-antigo');
-    expect(String(upload.init?.body)).toContain(`"name":"scriptor-${p.id}.scriptor"`);
+    expect(String(upload.init?.body)).toContain(`"name":"scriptor-${p.id}.json"`);
   });
 
-  it('sem fileId conhecido, encontra o .json antigo e migra em vez de duplicar', async () => {
+  it('sem fileId conhecido, encontra o arquivo existente em vez de duplicar', async () => {
     const p = bookWithText(3);
     const calls: { url: string; init?: RequestInit }[] = [];
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -160,7 +147,7 @@ describe('migração do arquivo antigo no envio ao Drive', () => {
       if (url.includes('/files?q=')) {
         return jsonResponse({
           files: [{
-            id: 'arquivo-antigo', name: legacyDriveFileName(p.id),
+            id: 'arquivo-antigo', name: driveFileName(p.id),
             modifiedTime: '2026-12-20T10:00:00Z',
           }],
         });

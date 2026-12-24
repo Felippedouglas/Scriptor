@@ -13,7 +13,7 @@ import type {
 } from '../types';
 import { BOOK_FONTS, createProject, nowIso, uid } from '../types';
 import { LocalStorageAdapter, type StorageAdapter } from '../storage';
-import { parseBackup, prepareImportedProject, serializeBackup } from '../backup';
+import { BACKUP_ACCEPT, parseBackup, prepareImportedProject, serializeBackup } from '../backup';
 import {
   countOccurrences, countWords, descendantsOf, exportMarkdown, exportTxt, formatDateTime,
   htmlToText, orderedNodes, projectFromManuscript, projectWordCount, replaceInProject,
@@ -51,7 +51,7 @@ import {
   glossaryMarkdown, povReport, promiseReport, publishChecklist, relationshipMap,
   scenesWithoutGoal, tensionCurve, wordDiff, writingCalendar,
 } from '../extras';
-import { openExportedFile, releaseExportedFile, saveExportedFile } from '../files';
+import { openExportedFile, releaseExportedFile, revealExportedFile, saveExportedFile, shareExportedFile } from '../files';
 import {
   GoogleDriveClient, decideSync, formatLastSync, getGoogleClientId, isDriveLoginCancelled, isNativeApp,
   planDriveTransfer, readStoredDriveAccount,
@@ -427,7 +427,7 @@ export function App({ storage }: { storage?: StorageAdapter }) {
     const last = drivePrefsRef.current.lastSyncAt;
     const stale = !last || Date.now() - Date.parse(last) > 7 * 24 * 3600_000;
     if (hasBooks && stale) {
-      const t = window.setTimeout(() => showToast('Faz um tempo sem backup: sincronize com o Google Drive ou exporte um arquivo .scriptor.'), 2500);
+      const t = window.setTimeout(() => showToast('Faz um tempo sem backup: sincronize com o Google Drive ou exporte um arquivo .json.'), 2500);
       return () => window.clearTimeout(t);
     }
   }, [appPrefs.backupReminder]);
@@ -1336,8 +1336,8 @@ export function App({ storage }: { storage?: StorageAdapter }) {
                 <div className="group-label">Biblioteca</div>
                 {row(<Upload size={19} strokeWidth={2} />, 'Importar manuscrito', 'Arquivo de texto ou Markdown.',
                   <button className="btn" onClick={() => pickFile('.txt,.md,.markdown,text/plain,text/markdown', importManuscriptFile)}>Importar</button>)}
-                {row(<History size={19} strokeWidth={2} />, 'Importar backup', 'Arquivo .scriptor (ou .json antigo) de um livro.',
-                  <button className="btn" onClick={() => pickFile('.scriptor,.json,application/json', importBackupFile)}>Importar</button>)}
+                {row(<History size={19} strokeWidth={2} />, 'Importar backup', 'Arquivo .json de um livro.',
+                  <button className="btn" onClick={() => pickFile(BACKUP_ACCEPT, importBackupFile)}>Importar</button>)}
                 {row(<Trash2 size={19} strokeWidth={2} />, 'Lixeira',
                   `${state.projects.filter((x) => x.deletedAt).length} livro(s) excluído(s).`,
                   <button className="btn" onClick={() => setView({ kind: 'projectTrash' })}>Abrir</button>)}
@@ -4204,10 +4204,10 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
           }}><Save size={16} strokeWidth={2} aria-hidden="true" /> Guardar</button>
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', margin: '14px 0' }}>
-          <button className="btn" onClick={() => downloadFile(`${slugify(p.title)}.scriptor`, serializeBackup(p), 'application/json')}>
-            <Download size={16} strokeWidth={2} aria-hidden="true" /> Baixar backup (.scriptor)
+          <button className="btn" onClick={() => downloadFile(`${slugify(p.title)}.json`, serializeBackup(p), 'application/json')}>
+            <Download size={16} strokeWidth={2} aria-hidden="true" /> Baixar backup (.json)
           </button>
-          <button className="btn" onClick={() => props.pickFile('.scriptor,.json,application/json', props.importBackupFile)}>
+          <button className="btn" onClick={() => props.pickFile(BACKUP_ACCEPT, props.importBackupFile)}>
             <Upload size={16} strokeWidth={2} aria-hidden="true" /> Importar backup
           </button>
         </div>
@@ -4289,11 +4289,26 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
         const finish = () => { releaseExportedFile(saved); closeOverlay(); };
         setOverlay(
           <Modal title="Exportação concluída" onClose={finish}>
+            <p style={{ overflowWrap: 'anywhere', margin: '0 0 4px' }}>
+              <strong>{saved.filename}</strong>
+            </p>
             <p className="muted" style={{ overflowWrap: 'anywhere' }}>
-              {saved.filename} foi salvo{saved.path ? ` em ${saved.path}` : ''}.
+              Salvo em: {saved.location}
             </p>
             <div className="modal-actions">
               <button className="btn" onClick={finish}>Fechar</button>
+              {saved.canReveal && (
+                <button className="btn" onClick={() => {
+                  void revealExportedFile(saved).catch(() =>
+                    showToast('Não foi possível abrir a pasta.'));
+                }}>Abrir pasta do arquivo</button>
+              )}
+              {saved.canShare && (
+                <button className="btn" onClick={() => {
+                  void shareExportedFile(saved).catch(() =>
+                    showToast('Não foi possível compartilhar o arquivo.'));
+                }}>Compartilhar</button>
+              )}
               <button className="btn primary" onClick={() => {
                 void openExportedFile(saved).catch(() =>
                   showToast('Não foi possível abrir o arquivo neste aparelho.'));
@@ -4314,7 +4329,7 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
       { label: 'HTML', desc: 'Página única, com capa embutida', action: () => void runExport('HTML', () => new Blob([exportHtml(p)], { type: 'text/html;charset=utf-8' }), `${base}.html`) },
       { label: 'Markdown (.md)', desc: 'Com títulos, negrito, itálico e citações', action: () => void runExport('Markdown', () => new Blob([exportMarkdown(p)], { type: 'text/markdown;charset=utf-8' }), `${base}.md`) },
       { label: 'Texto (.txt)', desc: 'Livro completo em texto puro', action: () => void runExport('Texto', () => new Blob([exportTxt(p)], { type: 'text/plain;charset=utf-8' }), `${base}.txt`) },
-      { label: 'Backup (.scriptor)', desc: 'Livro completo, com capa, fichas, linha do tempo e histórico', action: () => void runExport('Backup', () => new Blob([serializeBackup(p)], { type: 'application/json' }), `${base}.scriptor`) },
+      { label: 'Backup (.json)', desc: 'Livro completo, com capa, fichas, linha do tempo e histórico', action: () => void runExport('Backup', () => new Blob([serializeBackup(p)], { type: 'application/json' }), `${base}.json`) },
       ...(props.scene ? [{ label: 'Cena atual (.txt)', desc: 'Só o texto da cena aberta', action: () => { const ex = exportSceneText(p, props.scene!.id); if (ex) void runExport('Cena', () => new Blob([ex.txt], { type: 'text/plain;charset=utf-8' }), `${ex.fileNameBase}.txt`); } }] : []),
     ];
     return (
@@ -4441,7 +4456,7 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
         { key: 'consistencia', icon: ListChecks, title: 'Consistência e estilo', desc: 'Pendências, grafias, estilo e legibilidade' },
         { key: 'sinopse', icon: FileText, title: 'Sinopse do livro', desc: 'Estrutura com sinopse de cada cena' },
         { key: 'buscar', icon: Search, title: 'Buscar e substituir', desc: 'No texto de todas as cenas' },
-        { key: 'versoes', icon: History, title: 'Versões e backup', desc: 'Histórico de versões e backup .scriptor', count: p.versions.length },
+        { key: 'versoes', icon: History, title: 'Versões e backup', desc: 'Histórico de versões e backup .json', count: p.versions.length },
         { key: 'publicacao', icon: Book, title: 'Publicação', desc: 'Lista de verificação antes de publicar' },
         { key: 'exportar', icon: Download, title: 'Exportar', desc: 'PDF, EPUB, DOCX, HTML e mais' },
       ],

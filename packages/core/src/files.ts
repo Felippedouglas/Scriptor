@@ -1,26 +1,35 @@
 /**
- * Salvar e abrir arquivos exportados, por plataforma:
- * - Desktop (Tauri): comando nativo grava na pasta de downloads e
- *   abre com o aplicativo padrão do sistema.
- * - Android: plugin próprio grava no cache do app e abre com o
- *   aplicativo padrão (intent de visualização).
- * - Web/PWA: download pelo navegador; "abrir" mostra o arquivo numa
- *   aba nova (o navegador pode bloquear a aba — nesse caso vale o
- *   arquivo baixado).
+ * Salvar, abrir e compartilhar arquivos exportados, por plataforma:
+ * - Android: grava na pasta Downloads do aparelho (visível no app
+ *   Arquivos), com abrir e compartilhar pelo sistema.
+ * - Desktop (Tauri): grava na pasta de downloads do usuário, sem
+ *   sobrescrever arquivo existente, com abrir e mostrar na pasta.
+ * - Web/PWA: download pelo navegador (pasta de downloads dele);
+ *   compartilhar quando o navegador oferece, abrir em aba nova.
  */
 
 export interface ExportedFile {
   filename: string;
   mimeType: string;
-  /** Caminho local (desktop/Android). */
+  /** Onde ficou, em linguagem simples ("Downloads", caminho completo). */
+  location: string;
+  /** Caminho local (desktop/Android antigo). */
   path?: string;
+  /** URI de conteúdo (Android). */
+  uri?: string;
   /** URL do blob (web), válida até a interface fechar o aviso. */
   url?: string;
+  blob?: Blob;
+  canShare: boolean;
+  canReveal: boolean;
 }
 
 interface NativeFilePlugin {
-  saveExport(options: { fileName: string; base64: string; mimeType: string }): Promise<{ path: string }>;
-  openExport(options: { path: string; mimeType: string }): Promise<void>;
+  saveExport(options: { fileName: string; base64: string; mimeType: string }):
+    Promise<{ path?: string; uri?: string; fileName?: string; location?: string }>;
+  openExport(options: { path?: string; uri?: string; mimeType: string }): Promise<void>;
+  shareExport(options: { path?: string; uri?: string; mimeType: string; fileName: string }): Promise<void>;
+  openExportFolder(): Promise<void>;
 }
 
 interface TauriGlobal {
@@ -55,17 +64,25 @@ export async function blobToBase64(blob: Blob): Promise<string> {
   return btoa(binary);
 }
 
-/** Salva o arquivo exportado e devolve como abri-lo depois. */
+/** Salva o arquivo exportado em local encontrável e devolve como agir depois. */
 export async function saveExportedFile(filename: string, blob: Blob): Promise<ExportedFile> {
   const mimeType = blob.type || 'application/octet-stream';
   const plugin = nativePlugin();
   if (plugin) {
-    const { path } = await plugin.saveExport({
+    const saved = await plugin.saveExport({
       fileName: filename,
       base64: await blobToBase64(blob),
       mimeType,
     });
-    return { filename, mimeType, path };
+    return {
+      filename: saved.fileName || filename,
+      mimeType,
+      location: saved.location || 'Downloads',
+      path: saved.path,
+      uri: saved.uri,
+      canShare: true,
+      canReveal: true,
+    };
   }
   const tauri = tauriGlobal();
   if (tauri) {
@@ -73,21 +90,32 @@ export async function saveExportedFile(filename: string, blob: Blob): Promise<Ex
       fileName: filename,
       base64: await blobToBase64(blob),
     });
-    return { filename, mimeType, path };
+    const name = path.split(/[\\/]/).pop() || filename;
+    return {
+      filename: name, mimeType, location: path, path,
+      canShare: false, canReveal: true,
+    };
   }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
   a.click();
-  return { filename, mimeType, url };
+  const shareFile = new File([blob], filename, { type: mimeType });
+  const canShare = typeof navigator !== 'undefined'
+    && typeof navigator.canShare === 'function'
+    && navigator.canShare({ files: [shareFile] });
+  return {
+    filename, mimeType, location: 'pasta de downloads do navegador',
+    url, blob, canShare, canReveal: false,
+  };
 }
 
 /** Abre o arquivo exportado no aplicativo padrão / aba nova. */
 export async function openExportedFile(file: ExportedFile): Promise<void> {
   const plugin = nativePlugin();
-  if (plugin && file.path) {
-    await plugin.openExport({ path: file.path, mimeType: file.mimeType });
+  if (plugin && (file.path || file.uri)) {
+    await plugin.openExport({ path: file.path, uri: file.uri, mimeType: file.mimeType });
     return;
   }
   const tauri = tauriGlobal();
@@ -96,6 +124,40 @@ export async function openExportedFile(file: ExportedFile): Promise<void> {
     return;
   }
   if (file.url) window.open(file.url, '_blank', 'noopener');
+}
+
+/** Compartilha o arquivo (folha de compartilhamento do sistema). */
+export async function shareExportedFile(file: ExportedFile): Promise<void> {
+  const plugin = nativePlugin();
+  if (plugin && (file.path || file.uri)) {
+    await plugin.shareExport({
+      path: file.path, uri: file.uri, mimeType: file.mimeType, fileName: file.filename,
+    });
+    return;
+  }
+  if (file.blob && typeof navigator.share === 'function') {
+    await navigator.share({
+      files: [new File([file.blob], file.filename, { type: file.mimeType })],
+      title: file.filename,
+    });
+    return;
+  }
+  throw new Error('Compartilhar não está disponível neste aparelho.');
+}
+
+/** Mostra o arquivo na pasta (desktop). */
+export async function revealExportedFile(file: ExportedFile): Promise<void> {
+  const plugin = nativePlugin();
+  if (plugin) {
+    await plugin.openExportFolder();
+    return;
+  }
+  const tauri = tauriGlobal();
+  if (tauri && file.path) {
+    await tauri.core.invoke('reveal_export_file', { path: file.path });
+    return;
+  }
+  throw new Error('Não foi possível abrir a pasta.');
 }
 
 /** Libera a URL do blob quando o aviso de conclusão fecha (web). */

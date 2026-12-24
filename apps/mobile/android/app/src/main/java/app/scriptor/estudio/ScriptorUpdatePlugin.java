@@ -1,9 +1,13 @@
 package app.scriptor.estudio;
 
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.Base64;
 
@@ -18,6 +22,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.concurrent.ExecutorService;
@@ -161,11 +166,16 @@ public class ScriptorUpdatePlugin extends Plugin {
         call.resolve(result);
     }
 
-    /** Grava o arquivo exportado no cache do app e devolve o caminho. */
+    /**
+     * Grava o arquivo exportado na pasta Downloads do aparelho, visível
+     * no app Arquivos. Android 10+: MediaStore, sem permissão. Antes:
+     * pasta Downloads externa do app (também visível no Arquivos).
+     */
     @PluginMethod
     public void saveExport(PluginCall call) {
-        String fileName = call.getString("fileName", "livro");
+        String fileName = new File(call.getString("fileName", "livro")).getName();
         String base64 = call.getString("base64");
+        String mimeType = call.getString("mimeType", "application/octet-stream");
         if (base64 == null) {
             call.reject("Arquivo exportado ausente.");
             return;
@@ -173,51 +183,148 @@ public class ScriptorUpdatePlugin extends Plugin {
         executor.execute(() -> {
             try {
                 Context context = getContext();
-                File dir = new File(context.getCacheDir(), "exports");
-                if (!dir.exists() && !dir.mkdirs()) {
-                    call.reject("Não foi possível preparar a exportação.");
-                    return;
-                }
-                File target = new File(dir, new File(fileName).getName());
                 byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
-                try (FileOutputStream out = new FileOutputStream(target)) {
-                    out.write(bytes);
-                }
                 JSObject result = new JSObject();
-                result.put("path", target.getAbsolutePath());
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentResolver resolver = context.getContentResolver();
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+                    values.put(MediaStore.Downloads.MIME_TYPE, mimeType);
+                    values.put(MediaStore.Downloads.RELATIVE_PATH,
+                            Environment.DIRECTORY_DOWNLOADS);
+                    values.put(MediaStore.Downloads.IS_PENDING, 1);
+                    Uri uri = resolver.insert(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    if (uri == null) throw new Exception("Downloads indisponível.");
+                    try (OutputStream out = resolver.openOutputStream(uri)) {
+                        if (out == null) throw new Exception("Downloads indisponível.");
+                        out.write(bytes);
+                    }
+                    values.clear();
+                    values.put(MediaStore.Downloads.IS_PENDING, 0);
+                    resolver.update(uri, values, null, null);
+                    result.put("uri", uri.toString());
+                    result.put("fileName", fileName);
+                    result.put("location", "Downloads");
+                } else {
+                    File dir = context.getExternalFilesDir(
+                            Environment.DIRECTORY_DOWNLOADS);
+                    if (dir == null) throw new Exception("Downloads indisponível.");
+                    if (!dir.exists() && !dir.mkdirs()) {
+                        throw new Exception("Downloads indisponível.");
+                    }
+                    File target = uniqueFile(dir, fileName);
+                    try (FileOutputStream out = new FileOutputStream(target)) {
+                        out.write(bytes);
+                    }
+                    result.put("path", target.getAbsolutePath());
+                    result.put("fileName", target.getName());
+                    result.put("location", "Downloads do Scriptor (app Arquivos)");
+                }
                 call.resolve(result);
             } catch (Exception e) {
-                call.reject("Não foi possível salvar o arquivo exportado: " + e.getMessage(), e);
+                call.reject("Não foi possível salvar o arquivo exportado: "
+                        + e.getMessage(), e);
             }
         });
+    }
+
+    private File uniqueFile(File dir, String fileName) {
+        File target = new File(dir, fileName);
+        if (!target.exists()) return target;
+        int dot = fileName.lastIndexOf('.');
+        String base = dot > 0 ? fileName.substring(0, dot) : fileName;
+        String ext = dot > 0 ? fileName.substring(dot) : "";
+        for (int i = 1; ; i++) {
+            target = new File(dir, base + " (" + i + ")" + ext);
+            if (!target.exists()) return target;
+        }
+    }
+
+    private Uri exportUri(PluginCall call) throws Exception {
+        String uri = call.getString("uri");
+        if (uri != null && !uri.isEmpty()) return Uri.parse(uri);
+        String path = call.getString("path");
+        if (path == null || path.isEmpty()) {
+            throw new Exception("Arquivo exportado ausente.");
+        }
+        File file = new File(path);
+        if (!file.exists()) throw new Exception("Arquivo exportado não encontrado.");
+        Context context = getContext();
+        return FileProvider.getUriForFile(
+                context, context.getPackageName() + ".fileprovider", file);
     }
 
     /** Abre o arquivo exportado com o aplicativo padrão do aparelho. */
     @PluginMethod
     public void openExport(PluginCall call) {
-        String path = call.getString("path");
         String mimeType = call.getString("mimeType", "*/*");
-        if (path == null || path.isEmpty()) {
-            call.reject("Arquivo exportado ausente.");
-            return;
-        }
-        Context context = getContext();
-        File file = new File(path);
-        if (!file.exists()) {
-            call.reject("Arquivo exportado não encontrado.");
-            return;
-        }
         try {
-            Uri uri = FileProvider.getUriForFile(
-                    context, context.getPackageName() + ".fileprovider", file);
             Intent intent = new Intent(Intent.ACTION_VIEW);
-            intent.setDataAndType(uri, mimeType);
+            intent.setDataAndType(exportUri(call), mimeType);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                     | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            context.startActivity(intent);
+            getContext().startActivity(intent);
             call.resolve();
         } catch (Exception e) {
             call.reject("Nenhum aplicativo no aparelho abre este formato.", e);
+        }
+    }
+
+    /** Abre a pasta Downloads no aplicativo de arquivos do aparelho. */
+    @PluginMethod
+    public void openExportFolder(PluginCall call) {
+        Context context = getContext();
+        // Pasta Downloads no gerenciador de arquivos (DocumentsUI).
+        Uri downloads = Uri.parse("content://com.android.externalstorage"
+                + ".documents/document/primary%3ADownload");
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setDataAndType(downloads, "vnd.android.document/directory");
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            context.startActivity(intent);
+            call.resolve();
+            return;
+        } catch (Exception ignored) {
+            // Alguns aparelhos não têm DocumentsUI; tenta a coleção Downloads.
+        }
+        try {
+            Intent fallback = new Intent(Intent.ACTION_VIEW);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                fallback.setData(MediaStore.Downloads.EXTERNAL_CONTENT_URI);
+            } else {
+                fallback.setDataAndType(Uri.fromFile(Environment
+                        .getExternalStoragePublicDirectory(
+                                Environment.DIRECTORY_DOWNLOADS)),
+                        "vnd.android.document/directory");
+            }
+            fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            context.startActivity(fallback);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Não foi possível abrir a pasta Downloads.", e);
+        }
+    }
+
+    /** Compartilha o arquivo exportado pela folha do sistema. */
+    @PluginMethod
+    public void shareExport(PluginCall call) {
+        String mimeType = call.getString("mimeType", "*/*");
+        String fileName = call.getString("fileName", "livro");
+        try {
+            Intent intent = new Intent(Intent.ACTION_SEND);
+            intent.setType(mimeType);
+            intent.putExtra(Intent.EXTRA_STREAM, exportUri(call));
+            intent.putExtra(Intent.EXTRA_SUBJECT, fileName);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent chooser = Intent.createChooser(intent, fileName);
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(chooser);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Não foi possível compartilhar o arquivo.", e);
         }
     }
 }

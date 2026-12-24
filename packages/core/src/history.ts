@@ -13,7 +13,7 @@ import { countWords } from './text';
  * instante da última edição, agenda um temporizador com
  * `nextAutoVersionDelayMs` (ou chama `maybeCreateAutoVersion` de tempos
  * em tempos) e salva o projeto devolvido. As versões viajam dentro do
- * projeto, então backup `.scriptor` e Drive levam o histórico junto.
+ * projeto, então backup `.json` e Drive levam o histórico junto.
  */
 
 /** Pausa na escrita para criar uma versão automática (2 minutos). */
