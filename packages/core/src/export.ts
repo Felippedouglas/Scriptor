@@ -2,7 +2,7 @@ import JSZip from 'jszip';
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import type { BookNode, Project } from './types';
 import { decodeEntities, escapeHtml, orderedNodes } from './text';
-import { tocHtml } from './pages';
+import { tocEntries, tocHtml, type TocHtmlOptions } from './pages';
 
 /** Texto seguro para a fonte padrão do PDF (WinAnsi): símbolos
  *  comuns são mapeados e o restante (emoji, CJK…) é removido em
@@ -24,7 +24,7 @@ export function pdfSafeText(s: string): string {
  * Metadados registram o Scriptor como plataforma/gerador.
  */
 
-export interface Run { text: string; bold: boolean; italic: boolean }
+export interface Run { text: string; bold: boolean; italic: boolean; href?: string }
 export interface Block {
   kind: 'paragraph' | 'quote' | 'separator' | 'heading';
   align: 'left' | 'center' | 'right';
@@ -45,18 +45,28 @@ function parseRuns(html: string): Run[] {
   const runs: Run[] = [];
   let bold = 0;
   let italic = 0;
-  const tokenRe = /<(\/?)(strong|b|em|i|br)\b[^>]*>|<[^>]+>|[^<]+/gi;
+  const hrefs: string[] = [];
+  const tokenRe = /<(\/?)(strong|b|em|i|br|a)\b([^>]*)>|<[^>]+>|[^<]+/gi;
   let m: RegExpExecArray | null;
   while ((m = tokenRe.exec(html)) !== null) {
-    const [token, closing, tag] = m;
+    const [token, closing, tag, attrs] = m;
     if (tag) {
       const t = tag.toLowerCase();
       if (t === 'br') runs.push({ text: '\n', bold: bold > 0, italic: italic > 0 });
       else if (t === 'strong' || t === 'b') bold = Math.max(0, bold + (closing ? -1 : 1));
-      else italic = Math.max(0, italic + (closing ? -1 : 1));
+      else if (t === 'a') {
+        if (closing) hrefs.pop();
+        else {
+          const href = /href\s*=\s*"([^"]*)"|href\s*=\s*'([^']*)'/i.exec(attrs ?? '');
+          hrefs.push(decodeEntities(href?.[1] ?? href?.[2] ?? ''));
+        }
+      } else italic = Math.max(0, italic + (closing ? -1 : 1));
     } else if (!token.startsWith('<')) {
       const text = decodeEntities(token);
-      if (text) runs.push({ text, bold: bold > 0, italic: italic > 0 });
+      if (text) {
+        const href = hrefs[hrefs.length - 1];
+        runs.push({ text, bold: bold > 0, italic: italic > 0, ...(href ? { href } : {}) });
+      }
     }
   }
   return runs;
@@ -100,7 +110,7 @@ export function parseBlocks(html: string): Block[] {
 export interface Section { node: BookNode; scenes: BookNode[] }
 
 /** Partes/capítulos (prólogo/epílogo são capítulos) com suas cenas, em ordem. */
-export function bookSections(project: Project): Section[] {
+export function bookSections(project: Project, tocOptions: TocHtmlOptions = {}): Section[] {
   const ordered = orderedNodes(project.nodes);
   const sections: Section[] = [];
   let current: Section | null = null;
@@ -109,7 +119,9 @@ export function bookSections(project: Project): Section[] {
       // Página do livro (dedicatória, sumário, sobre o autor…):
       // seção própria, na posição da estrutura. O sumário sai
       // gerado da estrutura, sempre atualizado.
-      const page = node.pageKind === 'sumario' ? { ...node, content: tocHtml(project) } : node;
+      const page = node.pageKind === 'sumario'
+        ? { ...node, content: tocHtml(project, tocOptions) }
+        : node;
       current = { node: page, scenes: [page] };
       sections.push(current);
     } else if (node.type === 'part' || node.type === 'chapter') {
@@ -133,8 +145,22 @@ function runsToHtml(runs: Run[]): string {
     let text = escapeHtml(r.text).replace(/\n/g, '<br/>');
     if (r.italic) text = `<em>${text}</em>`;
     if (r.bold) text = `<strong>${text}</strong>`;
+    if (r.href) text = `<a href="${escapeHtml(r.href)}">${text}</a>`;
     return text;
   }).join('');
+}
+
+/**
+ * Título impresso da seção. Páginas do livro (folha de rosto,
+ * epígrafe, dedicatória, sumário, contracapa…) não levam o rótulo
+ * impresso, como no livro físico: sai só o conteúdo que a pessoa
+ * escreveu. Partes e capítulos mantêm o título.
+ */
+function sectionHeadingHtml(section: Section): string {
+  if (section.node.type === 'page') return '';
+  return section.node.type === 'part'
+    ? `<h2 class="part">${escapeHtml(section.node.title)}</h2>`
+    : `<h2 class="chapter">${escapeHtml(section.node.title)}</h2>`;
 }
 
 function blockToHtml(block: Block): string {
@@ -195,20 +221,27 @@ function bookCss(project: Project): string {
     p.align-right { text-align: right; text-indent: 0; }
     blockquote { margin: 0 0 .9em 1.5em; font-style: italic; }
     p.separator { text-align: center; text-indent: 0; letter-spacing: .5em; }
+    p.toc-entry { text-indent: 0; text-align: left; }
+    p.toc-entry .toc-page { float: right; }
+    p.toc-entry a { color: inherit; text-decoration: none; }
     .cover { text-align: center; } .cover img { max-width: 100%; max-height: 100vh; width: auto; height: auto; object-fit: contain; }
+    @media print {
+      section { break-before: page; }
+      @page { @bottom-center { content: counter(page); } }
+    }
   `;
 }
 
 /** HTML completo e autossuficiente (capa embutida). */
 export function exportHtml(project: Project): string {
-  const sections = bookSections(project).map((section) => {
-    const heading = section.node.type === 'part'
-      ? `<h2 class="part">${escapeHtml(section.node.title)}</h2>`
-      : `<h2 class="chapter">${escapeHtml(section.node.title)}</h2>`;
+  // HTML não pagina: o sumário liga para cada seção (âncora), sem
+  // número de página inventado. Ao imprimir, cada seção começa em
+  // página nova e o navegador numera (ver @media print no CSS).
+  const sections = bookSections(project, { hrefFor: (id) => `#${id}` }).map((section) => {
     const body = section.scenes
       .map((scene) => parseBlocks(scene.content).map(blockToHtml).join('\n'))
       .join('\n');
-    return `${heading}\n${body}`;
+    return `<section id="${escapeHtml(section.node.id)}">\n${sectionHeadingHtml(section)}\n${body}\n</section>`;
   }).join('\n');
   return `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -250,17 +283,19 @@ export async function exportEpub(project: Project): Promise<Blob> {
   if (cover) zip.file(`OEBPS/cover.${coverExt}`, cover.base64, { base64: true });
   else zip.file('OEBPS/cover.svg', generatedCoverSvg(project));
 
-  const sections = bookSections(project);
+  // EPUB é texto corrido (sem página fixa): o sumário do livro liga
+  // para o arquivo de cada seção, sem número de página inventado.
+  const fileByNodeId = new Map(
+    bookSections(project).map((section, i) => [section.node.id, `chapter-${i + 1}.xhtml`]),
+  );
+  const sections = bookSections(project, { hrefFor: (id) => fileByNodeId.get(id) });
   const chapterFiles = sections.map((section, i) => {
     const file = `chapter-${i + 1}.xhtml`;
-    const heading = section.node.type === 'part'
-      ? `<h2 class="part">${escapeHtml(section.node.title)}</h2>`
-      : `<h2 class="chapter">${escapeHtml(section.node.title)}</h2>`;
     const body = section.scenes
       .map((scene) => parseBlocks(scene.content).map(blockToHtml).join('\n'))
       .join('\n');
     zip.file(`OEBPS/${file}`,
-      `<?xml version="1.0" encoding="utf-8"?>\n<html xmlns="http://www.w3.org/1999/xhtml" lang="pt-BR"><head><title>${escapeHtml(section.node.title)}</title><link rel="stylesheet" type="text/css" href="style.css"/></head><body>${heading}\n${body}</body></html>`);
+      `<?xml version="1.0" encoding="utf-8"?>\n<html xmlns="http://www.w3.org/1999/xhtml" lang="pt-BR"><head><title>${escapeHtml(section.node.title)}</title><link rel="stylesheet" type="text/css" href="style.css"/></head><body>${sectionHeadingHtml(section)}\n${body}</body></html>`);
     return { file, title: section.node.title };
   });
 
@@ -360,36 +395,90 @@ export async function exportDocx(project: Project): Promise<Blob> {
       `<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="1" name="Capa"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="0" name="cover.${coverExt}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdCover" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`,
     );
   }
-  paragraphs.push(centered(project.title, 'Title'));
+  const pageBreakBefore = (paragraph: string): string => paragraph.includes('<w:pPr>')
+    ? paragraph.replace('<w:pPr>', '<w:pPr><w:pageBreakBefore/>')
+    : paragraph.replace('<w:p>', '<w:p><w:pPr><w:pageBreakBefore/></w:pPr>');
+  // Página de título separada da capa; cada seção começa em página
+  // nova, como no PDF e no livro impresso.
+  paragraphs.push(cover ? pageBreakBefore(centered(project.title, 'Title')) : centered(project.title, 'Title'));
   if (project.subtitle) paragraphs.push(centered(project.subtitle, 'Subtitle'));
   if (project.author) paragraphs.push(centered(project.author, 'Subtitle'));
 
-  for (const section of bookSections(project)) {
-    paragraphs.push(centered(section.node.title, section.node.type === 'part' ? 'Heading1' : 'Heading2'));
-    for (const scene of section.scenes) {
-      for (const block of parseBlocks(scene.content)) {
-        if (block.kind === 'separator') {
-          paragraphs.push(centered('* * *', 'Normal'));
-          continue;
+  /* Marcador no início de cada seção: o sumário usa PAGEREF para o
+   * Word calcular a página real de cada parte/capítulo/página —
+   * a paginação do DOCX só existe quando o editor abre o arquivo,
+   * então número fixo gravado aqui seria chute. */
+  const sections = bookSections(project);
+  const bookmarkByNodeId = new Map(sections.map((s, i) => [s.node.id, `secao_${i + 1}`]));
+  const withBookmark = (paragraph: string, name: string, id: number): string => {
+    const start = `<w:bookmarkStart w:id="${id}" w:name="${name}"/>`;
+    const end = `<w:bookmarkEnd w:id="${id}"/>`;
+    const pPrEnd = paragraph.indexOf('</w:pPr>');
+    const insertAt = pPrEnd >= 0 ? pPrEnd + '</w:pPr>'.length : '<w:p>'.length;
+    const withStart = paragraph.slice(0, insertAt) + start + paragraph.slice(insertAt);
+    return withStart.replace(/<\/w:p>$/, `${end}</w:p>`);
+  };
+  const tocParagraph = (entry: { id: string; title: string; level: number }): string => {
+    const bookmark = bookmarkByNodeId.get(entry.id);
+    const bold = entry.level === 0 ? '<w:rPr><w:b/></w:rPr>' : '';
+    const ind = entry.level === 0 ? '' : '<w:ind w:left="360"/>';
+    // Largura útil A4 com as margens abaixo: 11906 - 1418*2 = 9070 twips.
+    const tabs = '<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="9070"/></w:tabs>';
+    const field = bookmark
+      ? '<w:r><w:tab/></w:r>'
+        + '<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+        + `<w:r><w:instrText xml:space="preserve"> PAGEREF ${bookmark} \\h </w:instrText></w:r>`
+        + '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+        + '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
+      : '';
+    return `<w:p><w:pPr>${tabs}${ind}</w:pPr><w:r>${bold}<w:t xml:space="preserve">${escapeHtml(entry.title)}</w:t></w:r>${field}</w:p>`;
+  };
+
+  sections.forEach((section, sectionIndex) => {
+    const own: string[] = [];
+    // Página do livro não leva o rótulo impresso ("Folha de rosto",
+    // "Epígrafe"…), como no livro físico: só o conteúdo escrito.
+    if (section.node.type !== 'page') {
+      own.push(centered(section.node.title, section.node.type === 'part' ? 'Heading1' : 'Heading2'));
+    }
+    if (section.node.pageKind === 'sumario') {
+      own.push(...tocEntries(project).map(tocParagraph));
+    } else {
+      for (const scene of section.scenes) {
+        for (const block of parseBlocks(scene.content)) {
+          if (block.kind === 'separator') {
+            own.push(centered('* * *', 'Normal'));
+            continue;
+          }
+          const jc = block.align === 'center' ? 'center' : block.align === 'right' ? 'right' : 'both';
+          const ind = block.align === 'left' && block.kind === 'paragraph' && indentTwips
+            ? `<w:ind w:firstLine="${indentTwips}"/>` : '';
+          const style = block.kind === 'quote' ? '<w:pStyle w:val="Quote"/>' : '';
+          own.push(
+            `<w:p><w:pPr>${style}<w:jc w:val="${jc}"/>${ind}</w:pPr>${runsToDocx(block.runs)}</w:p>`,
+          );
         }
-        const jc = block.align === 'center' ? 'center' : block.align === 'right' ? 'right' : 'both';
-        const ind = block.align === 'left' && block.kind === 'paragraph' && indentTwips
-          ? `<w:ind w:firstLine="${indentTwips}"/>` : '';
-        const style = block.kind === 'quote' ? '<w:pStyle w:val="Quote"/>' : '';
-        paragraphs.push(
-          `<w:p><w:pPr>${style}<w:jc w:val="${jc}"/>${ind}</w:pPr>${runsToDocx(block.runs)}</w:p>`,
-        );
       }
     }
-  }
+    const bookmark = bookmarkByNodeId.get(section.node.id)!;
+    if (own.length === 0) own.push('<w:p></w:p>');
+    own[0] = pageBreakBefore(withBookmark(own[0], bookmark, sectionIndex + 1));
+    paragraphs.push(...own);
+  });
 
   zip.file('[Content_Types].xml',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${cover ? `<Default Extension="${coverExt}" ContentType="image/${coverExt === 'jpg' ? 'jpeg' : 'png'}"/>` : ''}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`);
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${cover ? `<Default Extension="${coverExt}" ContentType="image/${coverExt === 'jpg' ? 'jpeg' : 'png'}"/>` : ''}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`);
   zip.file('_rels/.rels',
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`);
   zip.file('word/_rels/document.xml.rels',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${cover ? `<Relationship Id="rIdCover" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/cover.${coverExt}"/>` : ''}</Relationships>`);
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rIdFooter" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/><Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>${cover ? `<Relationship Id="rIdCover" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/cover.${coverExt}"/>` : ''}</Relationships>`);
   if (cover) zip.file(`word/media/cover.${coverExt}`, cover.base64, { base64: true });
+  // Número de página no rodapé (campo PAGE, calculado pelo editor).
+  zip.file('word/footer1.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>`);
+  // Recalcular os campos (sumário PAGEREF) ao abrir no Word.
+  zip.file('word/settings.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:updateFields w:val="true"/></w:settings>`);
   zip.file('word/styles.xml',
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:cs="${font}"/><w:sz w:val="24"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:line="360" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>`
     + `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>`
@@ -399,7 +488,7 @@ export async function exportDocx(project: Project): Promise<Blob> {
     + `<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:rPr><w:b/><w:sz w:val="32"/></w:rPr></w:style>`
     + `<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:pPr><w:ind w:left="851"/></w:pPr><w:rPr><w:i/></w:rPr></w:style></w:styles>`);
   zip.file('word/document.xml',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paragraphs.join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1701" w:right="1418" w:bottom="1701" w:left="1418"/></w:sectPr></w:body></w:document>`);
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paragraphs.join('')}<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1701" w:right="1418" w:bottom="1701" w:left="1418" w:footer="708"/><w:titlePg/></w:sectPr></w:body></w:document>`);
   const now = new Date().toISOString();
   zip.file('docProps/core.xml',
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${escapeHtml(project.title)}</dc:title><dc:creator>${escapeHtml(project.author)}</dc:creator><cp:lastModifiedBy>Scriptor</cp:lastModifiedBy><dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified></cp:coreProperties>`);
@@ -454,7 +543,21 @@ function wrapRuns(runs: Run[], fonts: Fonts, size: number, maxWidth: number): { 
   return lines.length ? lines : [[]];
 }
 
-export async function exportPdf(project: Project): Promise<Blob> {
+interface PdfRender {
+  bytes: Uint8Array;
+  /** Página impressa (a da numeração no rodapé) onde cada seção começa. */
+  sectionStartPages: Map<string, number>;
+}
+
+/**
+ * Renderiza o PDF uma vez. A capa não é numerada; a página de título
+ * é a página 1 e cada seção começa em página nova, com o número no
+ * rodapé. `tocPageNumbers` alimenta o sumário impresso.
+ */
+async function renderPdf(
+  project: Project,
+  tocPageNumbers: ReadonlyMap<string, number>,
+): Promise<PdfRender> {
   const doc = await PDFDocument.create();
   doc.setTitle(project.title);
   doc.setAuthor(project.author);
@@ -560,10 +663,45 @@ export async function exportPdf(project: Project): Promise<Blob> {
   if (project.author) drawCentered(project.author, fonts.regular, 13, 0);
 
   /* Conteúdo */
+  const sectionStartPages = new Map<string, number>();
   for (const section of bookSections(project)) {
     newPage();
+    sectionStartPages.set(section.node.id, pageNumber);
     y = PAGE_H - 150;
-    drawCentered(section.node.title, fonts.bold, section.node.type === 'part' ? 20 : 17, 26);
+    // Página do livro não leva o rótulo impresso ("Folha de rosto",
+    // "Epígrafe"…), como no livro físico: só o conteúdo escrito.
+    if (section.node.type !== 'page') {
+      drawCentered(section.node.title, fonts.bold, section.node.type === 'part' ? 20 : 17, 26);
+    }
+    if (section.node.pageKind === 'sumario') {
+      // Sumário impresso: entrada à esquerda, pontilhado e a página
+      // inicial à direita (calculada na passada anterior).
+      for (const entry of tocEntries(project)) {
+        ensure(lineHeight);
+        const font = entry.level === 0 ? fonts.bold : fonts.regular;
+        const x0 = MARGIN_X + (entry.level === 0 ? 0 : 18);
+        let label = pdfSafeText(entry.title);
+        const maxLabelWidth = PAGE_W - MARGIN_X - x0 - 34;
+        while (label.length > 1 && font.widthOfTextAtSize(label, size) > maxLabelWidth) {
+          label = `${label.slice(0, -2).trimEnd()}…`;
+        }
+        page.drawText(label, { x: x0, y: y - size, size, font });
+        const pageLabel = tocPageNumbers.get(entry.id);
+        if (pageLabel !== undefined) {
+          const num = String(pageLabel);
+          const numX = PAGE_W - MARGIN_X - font.widthOfTextAtSize(num, size);
+          const dotsStart = x0 + font.widthOfTextAtSize(label, size) + 6;
+          const dotWidth = font.widthOfTextAtSize('.', size);
+          const dotCount = Math.max(0, Math.floor((numX - 6 - dotsStart) / dotWidth));
+          if (dotCount > 0) {
+            page.drawText('.'.repeat(dotCount), { x: dotsStart, y: y - size, size, font });
+          }
+          page.drawText(num, { x: numX, y: y - size, size, font });
+        }
+        y -= lineHeight + size * 0.35;
+      }
+      continue;
+    }
     for (const scene of section.scenes) {
       for (const block of parseBlocks(scene.content)) {
         if (block.kind === 'separator') {
@@ -594,5 +732,47 @@ export async function exportPdf(project: Project): Promise<Blob> {
   }
 
   const bytes = await doc.save();
+  return { bytes, sectionStartPages };
+}
+
+/**
+ * PDF com sumário paginado de verdade: renderiza, anota a página
+ * inicial de cada seção, regrava o sumário com esses números e
+ * repete até os números pararem de mudar (o sumário mais longo pode
+ * empurrar os capítulos seguintes). Na prática estabiliza na
+ * segunda passada; o teto evita laço infinito.
+ */
+async function renderPdfWithToc(project: Project): Promise<PdfRender> {
+  const entryIds = tocEntries(project).map((e) => e.id);
+  let tocPageNumbers = new Map<string, number>();
+  let render = await renderPdf(project, tocPageNumbers);
+  for (let pass = 0; pass < 4; pass++) {
+    const next = new Map<string, number>();
+    for (const id of entryIds) {
+      const start = render.sectionStartPages.get(id);
+      if (start !== undefined) next.set(id, start);
+    }
+    const stable = next.size === tocPageNumbers.size
+      && [...next].every(([id, page]) => tocPageNumbers.get(id) === page);
+    tocPageNumbers = next;
+    if (stable) break;
+    render = await renderPdf(project, tocPageNumbers);
+  }
+  return render;
+}
+
+/** Página inicial impressa de cada entrada do sumário no PDF. */
+export async function pdfTocPageNumbers(project: Project): Promise<Map<string, number>> {
+  const render = await renderPdfWithToc(project);
+  const out = new Map<string, number>();
+  for (const entry of tocEntries(project)) {
+    const start = render.sectionStartPages.get(entry.id);
+    if (start !== undefined) out.set(entry.id, start);
+  }
+  return out;
+}
+
+export async function exportPdf(project: Project): Promise<Blob> {
+  const { bytes } = await renderPdfWithToc(project);
   return new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
 }

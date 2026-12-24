@@ -155,7 +155,8 @@ export function exportTxt(project: Project): string {
   if (project.author) parts.push(project.author);
   for (const node of orderedNodes(project.nodes)) {
     if (node.type === 'scene' || node.type === 'page') {
-      if (node.type === 'page') parts.push(node.title.toUpperCase());
+      // Página do livro sem o rótulo ("FOLHA DE ROSTO", "EPÍGRAFE"…):
+      // só o conteúdo escrito, como no livro impresso.
       const text = htmlToText(node.pageKind === 'sumario' ? tocHtml(project) : node.content);
       if (text) parts.push(text);
     } else {
@@ -171,12 +172,12 @@ export function exportMarkdown(project: Project): string {
   if (project.author) parts.push(project.author);
   for (const node of orderedNodes(project.nodes)) {
     if (node.type === 'part') parts.push(`## ${node.title}`);
-    else if (node.type === 'chapter' || node.type === 'page') {
+    else if (node.type === 'chapter') {
       parts.push(`### ${node.title}`);
-      if (node.type === 'page') {
-        const md = htmlToMarkdown(node.pageKind === 'sumario' ? tocHtml(project) : node.content);
-        if (md) parts.push(md);
-      }
+    } else if (node.type === 'page') {
+      // Sem título do rótulo da página: só o conteúdo escrito.
+      const md = htmlToMarkdown(node.pageKind === 'sumario' ? tocHtml(project) : node.content);
+      if (md) parts.push(md);
     } else {
       const md = htmlToMarkdown(node.content);
       if (md) parts.push(md);

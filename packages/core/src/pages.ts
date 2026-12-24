@@ -104,28 +104,45 @@ export function pageTemplate(kind: PageKind, project: Pick<Project, 'title' | 's
 }
 
 /** Entradas do sumário: páginas, partes e capítulos em ordem de leitura. */
-export function tocEntries(project: Project): { title: string; level: number }[] {
-  const out: { title: string; level: number }[] = [];
+export function tocEntries(project: Project): { id: string; title: string; level: number }[] {
+  const out: { id: string; title: string; level: number }[] = [];
   for (const node of orderedNodes(project.nodes)) {
     if (node.type === 'page') {
       if (node.pageKind === 'sumario' || node.pageKind === 'folha-de-rosto') continue;
-      out.push({ title: node.title, level: 0 });
+      out.push({ id: node.id, title: node.title, level: 0 });
     } else if (node.type === 'part') {
-      out.push({ title: node.title, level: 0 });
+      out.push({ id: node.id, title: node.title, level: 0 });
     } else if (node.type === 'chapter') {
-      out.push({ title: node.title, level: 1 });
+      out.push({ id: node.id, title: node.title, level: 1 });
     }
   }
   return out;
 }
 
+export interface TocHtmlOptions {
+  /** Página inicial de cada entrada (id do nó), quando o formato pagina. */
+  pageNumbers?: ReadonlyMap<string, number>;
+  /** Link de cada entrada (id do nó), em formatos navegáveis. */
+  hrefFor?: (id: string) => string | undefined;
+}
+
 /** HTML do sumário gerado (usado no editor ao atualizar e nas exportações). */
-export function tocHtml(project: Project): string {
+export function tocHtml(project: Project, options: TocHtmlOptions = {}): string {
   const entries = tocEntries(project);
   if (entries.length === 0) return '<p></p>';
-  return entries.map((e) => (e.level === 0
-    ? `<p><strong>${escapeHtml(e.title)}</strong></p>`
-    : `<p>&nbsp;&nbsp;&nbsp;&nbsp;${escapeHtml(e.title)}</p>`)).join('');
+  return entries.map((e) => {
+    const href = options.hrefFor?.(e.id);
+    const title = href
+      ? `<a href="${escapeHtml(href)}">${escapeHtml(e.title)}</a>`
+      : escapeHtml(e.title);
+    const page = options.pageNumbers?.get(e.id);
+    const pageHtml = page !== undefined
+      ? ` <span class="toc-page">${page}</span>`
+      : '';
+    const inner = e.level === 0 ? `<strong>${title}</strong>${pageHtml}` : `${title}${pageHtml}`;
+    const indent = e.level === 0 ? '' : '&nbsp;&nbsp;&nbsp;&nbsp;';
+    return `<p class="toc-entry">${indent}${inner}</p>`;
+  }).join('');
 }
 
 /**

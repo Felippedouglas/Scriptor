@@ -17,7 +17,7 @@ describe('0.12.2 — login do Drive cancelável', () => {
   });
 
   it('versão atual', () => {
-    expect(APP_VERSION).toBe('0.12.4');
+    expect(APP_VERSION).toBe('0.12.5');
   });
 
   it('cancelar destrava um login nativo que nunca responde', async () => {
