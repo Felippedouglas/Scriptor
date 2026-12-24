@@ -4,6 +4,7 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -203,8 +204,21 @@ public class ScriptorUpdatePlugin extends Plugin {
                     values.clear();
                     values.put(MediaStore.Downloads.IS_PENDING, 0);
                     resolver.update(uri, values, null, null);
+                    // Se já existe arquivo com esse nome em Downloads, o
+                    // Android salva como "nome (1).ext" sem avisar. Devolve
+                    // o nome real gravado: anunciar o nome pedido fazia a
+                    // pessoa abrir o arquivo antigo achando que era o novo.
+                    String savedName = fileName;
+                    try (Cursor cursor = resolver.query(uri,
+                            new String[]{MediaStore.Downloads.DISPLAY_NAME},
+                            null, null, null)) {
+                        if (cursor != null && cursor.moveToFirst()) {
+                            String actual = cursor.getString(0);
+                            if (actual != null && !actual.isEmpty()) savedName = actual;
+                        }
+                    }
                     result.put("uri", uri.toString());
-                    result.put("fileName", fileName);
+                    result.put("fileName", savedName);
                     result.put("location", "Downloads");
                 } else {
                     File dir = context.getExternalFilesDir(

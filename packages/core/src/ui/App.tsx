@@ -3944,6 +3944,56 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
   const [search, setSearch] = useState('');
   const [replacement, setReplacement] = useState('');
 
+  const runExport = async (label: string, make: () => Promise<Blob> | Blob, filename: string) => {
+    // Espera clara durante a exportação, como na exclusão: o modal
+    // trava até concluir e depois oferece abrir o arquivo.
+    setOverlay(
+      <Modal title={`Exportando em ${label}`} locked onClose={closeOverlay}>
+        <p className="muted" role="status" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          <LoaderCircle className="spin" size={18} strokeWidth={2} aria-hidden="true" />
+          Preparando o arquivo… Aguarde a conclusão.
+        </p>
+      </Modal>,
+    );
+    try {
+      // Deixa o modal aparecer antes do trabalho pesado.
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      const saved = await saveExportedFile(filename, await make());
+      const finish = () => { releaseExportedFile(saved); closeOverlay(); };
+      setOverlay(
+        <Modal title="Exportação concluída" onClose={finish}>
+          <p style={{ overflowWrap: 'anywhere', margin: '0 0 4px' }}>
+            <strong>{saved.filename}</strong>
+          </p>
+          <p className="muted" style={{ overflowWrap: 'anywhere' }}>
+            Salvo em: {saved.location}
+          </p>
+          <div className="modal-actions">
+            <button className="btn" onClick={finish}>Fechar</button>
+            {saved.canReveal && (
+              <button className="btn" onClick={() => {
+                void revealExportedFile(saved).catch(() =>
+                  showToast('Não foi possível abrir a pasta.'));
+              }}>Abrir pasta do arquivo</button>
+            )}
+            {saved.canShare && (
+              <button className="btn" onClick={() => {
+                void shareExportedFile(saved).catch(() =>
+                  showToast('Não foi possível compartilhar o arquivo.'));
+              }}>Compartilhar</button>
+            )}
+            <button className="btn primary" onClick={() => {
+              void openExportedFile(saved).catch(() =>
+                showToast('Não foi possível abrir o arquivo neste aparelho.'));
+            }}>Abrir arquivo</button>
+          </div>
+        </Modal>,
+      );
+    } catch {
+      closeOverlay();
+      showToast(`Não foi possível exportar em ${label}.`);
+    }
+  };
   const back = (title: string) => (
     <div className="back-row">
       <button className="icon-btn" aria-label="Voltar a Ferramentas" data-tooltip="Voltar" onClick={() => props.setToolView('indice')}><ArrowLeft size={19} strokeWidth={2} aria-hidden="true" /></button>
@@ -4204,7 +4254,7 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
           }}><Save size={16} strokeWidth={2} aria-hidden="true" /> Guardar</button>
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', margin: '14px 0' }}>
-          <button className="btn" onClick={() => downloadFile(`${slugify(p.title)}.json`, serializeBackup(p), 'application/json')}>
+          <button className="btn" onClick={() => void runExport('Backup', () => new Blob([serializeBackup(p)], { type: 'application/json' }), `${slugify(p.title)}.json`)}>
             <Download size={16} strokeWidth={2} aria-hidden="true" /> Baixar backup (.json)
           </button>
           <button className="btn" onClick={() => props.pickFile(BACKUP_ACCEPT, props.importBackupFile)}>
@@ -4271,56 +4321,6 @@ function ToolsPanel(props: WorkspaceProps & { renderCards: () => ReactNode; rend
   }
 
   if (props.toolView === 'exportar') {
-    const runExport = async (label: string, make: () => Promise<Blob> | Blob, filename: string) => {
-      // Espera clara durante a exportação, como na exclusão: o modal
-      // trava até concluir e depois oferece abrir o arquivo.
-      setOverlay(
-        <Modal title={`Exportando em ${label}`} locked onClose={closeOverlay}>
-          <p className="muted" role="status" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-            <LoaderCircle className="spin" size={18} strokeWidth={2} aria-hidden="true" />
-            Preparando o arquivo… Aguarde a conclusão.
-          </p>
-        </Modal>,
-      );
-      try {
-        // Deixa o modal aparecer antes do trabalho pesado.
-        await new Promise((resolve) => setTimeout(resolve, 60));
-        const saved = await saveExportedFile(filename, await make());
-        const finish = () => { releaseExportedFile(saved); closeOverlay(); };
-        setOverlay(
-          <Modal title="Exportação concluída" onClose={finish}>
-            <p style={{ overflowWrap: 'anywhere', margin: '0 0 4px' }}>
-              <strong>{saved.filename}</strong>
-            </p>
-            <p className="muted" style={{ overflowWrap: 'anywhere' }}>
-              Salvo em: {saved.location}
-            </p>
-            <div className="modal-actions">
-              <button className="btn" onClick={finish}>Fechar</button>
-              {saved.canReveal && (
-                <button className="btn" onClick={() => {
-                  void revealExportedFile(saved).catch(() =>
-                    showToast('Não foi possível abrir a pasta.'));
-                }}>Abrir pasta do arquivo</button>
-              )}
-              {saved.canShare && (
-                <button className="btn" onClick={() => {
-                  void shareExportedFile(saved).catch(() =>
-                    showToast('Não foi possível compartilhar o arquivo.'));
-                }}>Compartilhar</button>
-              )}
-              <button className="btn primary" onClick={() => {
-                void openExportedFile(saved).catch(() =>
-                  showToast('Não foi possível abrir o arquivo neste aparelho.'));
-              }}>Abrir arquivo</button>
-            </div>
-          </Modal>,
-        );
-      } catch {
-        closeOverlay();
-        showToast(`Não foi possível exportar em ${label}.`);
-      }
-    };
     const base = slugify(p.title);
     const items: { label: string; desc: string; action: () => void }[] = [
       { label: 'PDF', desc: 'Livro paginado, com capa e capítulos', action: () => void runExport('PDF', () => exportPdf(p), `${base}.pdf`) },

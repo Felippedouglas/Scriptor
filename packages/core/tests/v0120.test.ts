@@ -18,7 +18,7 @@ function book(): Project {
 
 describe('0.12.0 páginas do livro', () => {
   it('versão é 0.12.0', () => {
-    expect(APP_VERSION).toBe('0.12.5');
+    expect(APP_VERSION).toBe('0.12.6');
   });
 
   it('páginas de abertura entram antes e as de encerramento depois', () => {
@@ -63,7 +63,7 @@ describe('0.12.0 páginas do livro', () => {
     const sections = bookSections(proj);
     expect(sections[0].node.title).toBe('Dedicatória');
     const html = exportHtml(proj);
-    // 0.12.5: página do livro sem o rótulo impresso, só o conteúdo;
+    // 0.12.6: página do livro sem o rótulo impresso, só o conteúdo;
     // "Dedicatória" só aparece como entrada do sumário gerado.
     expect(html).not.toContain('<h2 class="chapter">Dedicatória</h2>');
     expect(html).not.toContain('<h2 class="chapter">Sumário</h2>');
