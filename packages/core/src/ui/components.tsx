@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPoi
 import { X, type LucideIcon } from 'lucide-react';
 import type { Project } from '../types';
 import { shouldCloseSheet } from '../navigation';
+import { releaseExportedFile, saveExportedFile } from '../files';
 
 const COVER_COLORS = [
   '#0b0e13', '#1d2733', '#2b2118', '#1e2b22',
@@ -455,17 +456,22 @@ export function ConfirmModal({
   );
 }
 
-export function downloadFile(filename: string, content: string, type = 'text/plain;charset=utf-8') {
-  downloadBlob(filename, new Blob([content], { type }));
+export function downloadFile(
+  filename: string, content: string, type = 'text/plain;charset=utf-8',
+  notify?: (msg: string) => void,
+) {
+  downloadBlob(filename, new Blob([content], { type }), notify);
 }
 
-export function downloadBlob(filename: string, blob: Blob) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
+/** Mesmo caminho da exportação principal (Downloads no Android/desktop):
+ *  download por link blob não funciona no WebView nem no Tauri. */
+export function downloadBlob(filename: string, blob: Blob, notify?: (msg: string) => void) {
+  void saveExportedFile(filename, blob)
+    .then((saved) => {
+      notify?.(`Salvo em ${saved.location}: ${saved.filename}`);
+      releaseExportedFile(saved);
+    })
+    .catch(() => notify?.('Não foi possível salvar o arquivo.'));
 }
 
 /** Reduz a imagem enviada e devolve data URL JPEG (capa). */

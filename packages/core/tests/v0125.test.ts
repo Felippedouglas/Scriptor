@@ -40,8 +40,8 @@ function book(): Project {
   return p;
 }
 
-describe('0.12.6 — páginas sem rótulo impresso e sumário paginado', () => {
-  it('versão 0.12.6', () => { expect(APP_VERSION).toBe('0.12.6'); });
+describe('0.12.7 — páginas sem rótulo impresso e sumário paginado', () => {
+  it('versão 0.12.7', () => { expect(APP_VERSION).toBe('0.12.7'); });
 
   it('HTML: sem título de página do livro, conteúdo preservado, sumário com âncoras', () => {
     const html = exportHtml(book());

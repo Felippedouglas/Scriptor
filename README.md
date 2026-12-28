@@ -17,12 +17,12 @@ repositório. Baixe o arquivo da plataforma desejada:
 
 | Arquivo | Plataforma | Como instalar |
 | --- | --- | --- |
-| `Scriptor-0.12.6-windows-setup.exe` | Windows | Execute o instalador e siga as telas. Como o instalador ainda não tem assinatura digital, o Windows pode mostrar um aviso de editor desconhecido ("O Windows protegeu o seu PC"): clique em **Mais informações** e depois em **Executar assim mesmo**. |
-| `Scriptor-0.12.6-linux.AppImage` | Linux | Dê permissão de execução ao arquivo (botão direito → Propriedades → Permitir execução, ou `chmod +x Scriptor-0.12.6-linux.AppImage`) e abra o arquivo. Não precisa instalar. |
-| `Scriptor-0.12.6-linux.deb` | Linux (Debian/Ubuntu) | Abra o arquivo com o instalador de pacotes da distribuição ou rode `sudo apt install ./Scriptor-0.12.6-linux.deb`. |
-| `Scriptor-0.12.6-macos.dmg` | macOS | Abra o arquivo e arraste o Scriptor para a pasta Aplicativos. Na primeira abertura, se o macOS bloquear por ser de um desenvolvedor não identificado, clique com o botão direito no aplicativo e escolha **Abrir**. |
-| `Scriptor-0.12.6-android.apk` | Android | Abra o arquivo no celular e confirme a instalação. O Android pede permissão para instalar aplicativos de fora da loja: permita a instalação a partir do navegador ou do gerenciador de arquivos usado no download. |
-| `Scriptor-0.12.6-web.zip` | Navegador | Versão web (PWA) para publicar em qualquer hospedagem de site estático. Para uso direto, sem baixar nada, a versão web também fica publicada no GitHub Pages deste repositório e pode ser instalada pelo navegador (menu do navegador → **Instalar aplicativo** / **Adicionar à tela inicial**), funcionando offline depois da primeira visita. |
+| `Scriptor-0.12.7-windows-setup.exe` | Windows | Execute o instalador e siga as telas. Como o instalador ainda não tem assinatura digital, o Windows pode mostrar um aviso de editor desconhecido ("O Windows protegeu o seu PC"): clique em **Mais informações** e depois em **Executar assim mesmo**. |
+| `Scriptor-0.12.7-linux.AppImage` | Linux | Dê permissão de execução ao arquivo (botão direito → Propriedades → Permitir execução, ou `chmod +x Scriptor-0.12.7-linux.AppImage`) e abra o arquivo. Não precisa instalar. |
+| `Scriptor-0.12.7-linux.deb` | Linux (Debian/Ubuntu) | Abra o arquivo com o instalador de pacotes da distribuição ou rode `sudo apt install ./Scriptor-0.12.7-linux.deb`. |
+| `Scriptor-0.12.7-macos.dmg` | macOS | Abra o arquivo e arraste o Scriptor para a pasta Aplicativos. Na primeira abertura, se o macOS bloquear por ser de um desenvolvedor não identificado, clique com o botão direito no aplicativo e escolha **Abrir**. |
+| `Scriptor-0.12.7-android.apk` | Android | Abra o arquivo no celular e confirme a instalação. O Android pede permissão para instalar aplicativos de fora da loja: permita a instalação a partir do navegador ou do gerenciador de arquivos usado no download. |
+| `Scriptor-0.12.7-web.zip` | Navegador | Versão web (PWA) para publicar em qualquer hospedagem de site estático. Para uso direto, sem baixar nada, a versão web também fica publicada no GitHub Pages deste repositório e pode ser instalada pelo navegador (menu do navegador → **Instalar aplicativo** / **Adicionar à tela inicial**), funcionando offline depois da primeira visita. |
 
 Os livros e as configurações ficam salvos no aparelho em que o Scriptor
 é usado. Para levar um livro de um aparelho para outro, use a exportação
@@ -60,7 +60,7 @@ Drive do próprio usuário, quando ativado na instalação.
 - Lixeiras de livros e de itens, com restauração
 - Tema claro e escuro, interface em português, uso offline
 
-- Importação de manuscritos em TXT e Markdown
+- Importação de manuscritos em TXT, Markdown e DOCX
 - Backup, sincronização, importação e transferência em uma só direção
   (**Baixar todos os livros** ou **Enviar todos os livros**) pelo
   Google Drive do próprio usuário, com a conexão lembrada no aparelho
@@ -70,10 +70,6 @@ Drive do próprio usuário, quando ativado na instalação.
   pergunta antes de baixar, mostra o progresso do download e só abre o
   instalador depois da confirmação (no site/PWA, recarrega com a versão
   nova). A versão instalada aparece em Configurações → Sobre
-
-Em desenvolvimento (ainda não disponíveis nesta versão):
-
-- Importação de manuscritos em DOCX
 
 ## Privacidade
 
@@ -105,7 +101,7 @@ npm run build   # build de produção do site em apps/web/dist
 
 As releases são geradas automaticamente pelo GitHub Actions
 (`.github/workflows/release.yml`): a cada atualização na branch `main`
-que toque no aplicativo, a release `v0.12.6` é criada/atualizada com o
+que toque no aplicativo, a release `v0.12.7` é criada/atualizada com o
 ZIP da versão web, os instaladores de Windows, Linux e macOS (Tauri) e
 o APK de Android (Capacitor). A versão web também é publicada no
 GitHub Pages pelo workflow `.github/workflows/pages.yml`.

@@ -14,8 +14,8 @@ const plugin = readFileSync(new URL(
 // Downloads; o Android salvou o novo como "nome (1).json", mas o app
 // anunciava o nome pedido — ele abria o arquivo antigo. E o botão
 // "Baixar backup" de Versões baixava pelo navegador, fora de Downloads.
-describe('0.12.6 — backup exportado é o livro atual, com o nome real', () => {
-  it('versão 0.12.6', () => { expect(APP_VERSION).toBe('0.12.6'); });
+describe('0.12.7 — backup exportado é o livro atual, com o nome real', () => {
+  it('versão 0.12.7', () => { expect(APP_VERSION).toBe('0.12.7'); });
 
   it('backup serializa o estado atual, não o importado', () => {
     const imported = createProject('Livro', 'Autor');

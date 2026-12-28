@@ -16,7 +16,7 @@ import { LocalStorageAdapter, type StorageAdapter } from '../storage';
 import { BACKUP_ACCEPT, parseBackup, prepareImportedProject, serializeBackup } from '../backup';
 import {
   countOccurrences, countWords, descendantsOf, exportMarkdown, exportTxt, formatDateTime,
-  htmlToText, orderedNodes, projectFromManuscript, projectWordCount, replaceInProject,
+  htmlToText, orderedNodes, projectFromDocx, projectFromManuscript, projectWordCount, replaceInProject,
   sanitizeSceneHtml, slugify,
 } from '../text';
 import { ConfirmModal, Cover, Modal, Sheet, Toast, downloadFile, fileToCoverDataUrl } from './components';
@@ -1103,13 +1103,24 @@ export function App({ storage }: { storage?: StorageAdapter }) {
 
   const importManuscriptFile = async (file: File) => {
     try {
-      const text = await file.text();
-      const project = projectFromManuscript(file.name.replace(/\.[^.]+$/, ''), text);
+      const name = file.name.replace(/\.[^.]+$/, '');
+      let project: Project;
+      if (/\.docx$/i.test(file.name)) {
+        project = await projectFromDocx(name, await file.arrayBuffer());
+      } else if (/\.(txt|md|markdown)$/i.test(file.name)) {
+        const text = await file.text();
+        if (text.includes('\u0000')) throw new Error('binário');
+        project = projectFromManuscript(name, text);
+      } else {
+        showToast('Formato não aceito. Importe um arquivo .txt, .md ou .docx.');
+        return;
+      }
       setState((s) => ({ ...s, projects: [project, ...s.projects] }));
       showToast(`Manuscrito importado: ${project.title}`);
       openBook(project.id);
-    } catch {
-      showToast('Arquivo inválido.');
+    } catch (e) {
+      showToast(e instanceof Error && e.message.startsWith('Arquivo inválido')
+        ? e.message : 'Arquivo inválido.');
     }
   };
 
@@ -1334,8 +1345,8 @@ export function App({ storage }: { storage?: StorageAdapter }) {
 
             <section className="settings-group settings-library" aria-label="Biblioteca" id="config-biblioteca">
                 <div className="group-label">Biblioteca</div>
-                {row(<Upload size={19} strokeWidth={2} />, 'Importar manuscrito', 'Arquivo de texto ou Markdown.',
-                  <button className="btn" onClick={() => pickFile('.txt,.md,.markdown,text/plain,text/markdown', importManuscriptFile)}>Importar</button>)}
+                {row(<Upload size={19} strokeWidth={2} />, 'Importar manuscrito', 'Arquivo .txt, .md ou .docx.',
+                  <button className="btn" onClick={() => pickFile('*/*', importManuscriptFile)}>Importar</button>)}
                 {row(<History size={19} strokeWidth={2} />, 'Importar backup', 'Arquivo .json de um livro.',
                   <button className="btn" onClick={() => pickFile(BACKUP_ACCEPT, importBackupFile)}>Importar</button>)}
                 {row(<Trash2 size={19} strokeWidth={2} />, 'Lixeira',
@@ -2415,7 +2426,7 @@ function Workspace(props: WorkspaceProps) {
             label: 'Exportar capítulo (.txt)', icon: Download,
             onClick: () => {
               const ex = exportChapterText(p, node.id);
-              if (ex) downloadFile(`${ex.fileNameBase}.txt`, ex.txt, 'text/plain;charset=utf-8');
+              if (ex) downloadFile(`${ex.fileNameBase}.txt`, ex.txt, 'text/plain;charset=utf-8', showToast);
             },
           }]
           : []),
@@ -3164,8 +3175,8 @@ function Workspace(props: WorkspaceProps) {
         {toolBack('Sinopse do livro')}
         <p className="muted small">Estrutura e sinopse de cada cena, para baixar em .txt ou .md.</p>
         <div className="goal-row">
-          <button className="btn" onClick={() => downloadFile(`${slugify(p.title)}-sinopse.txt`, doc.txt, 'text/plain;charset=utf-8')}>Baixar .txt</button>
-          <button className="btn" onClick={() => downloadFile(`${slugify(p.title)}-sinopse.md`, doc.markdown, 'text/markdown;charset=utf-8')}>Baixar .md</button>
+          <button className="btn" onClick={() => downloadFile(`${slugify(p.title)}-sinopse.txt`, doc.txt, 'text/plain;charset=utf-8', showToast)}>Baixar .txt</button>
+          <button className="btn" onClick={() => downloadFile(`${slugify(p.title)}-sinopse.md`, doc.markdown, 'text/markdown;charset=utf-8', showToast)}>Baixar .md</button>
         </div>
         <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit', marginTop: 16 }}>{doc.txt}</pre>
       </div>
@@ -3305,7 +3316,7 @@ function Workspace(props: WorkspaceProps) {
         ))}
         {(p.glossary ?? []).length > 0 && (
           <button className="btn" style={{ marginTop: 10 }}
-            onClick={() => downloadFile(`${slugify(p.title)}-glossario.md`, glossaryMarkdown(p), 'text/markdown;charset=utf-8')}>
+            onClick={() => downloadFile(`${slugify(p.title)}-glossario.md`, glossaryMarkdown(p), 'text/markdown;charset=utf-8', showToast)}>
             <Download size={16} strokeWidth={2} aria-hidden="true" /> Baixar glossário (.md)
           </button>
         )}

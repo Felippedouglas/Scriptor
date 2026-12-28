@@ -524,7 +524,10 @@ function wrapRuns(runs: Run[], fonts: Fonts, size: number, maxWidth: number): { 
   let line: { run: Run; text: string }[] = [];
   let lineWidth = 0;
   const pushLine = () => { lines.push(line); line = []; lineWidth = 0; };
-  for (const run of runs) {
+  for (const rawRun of runs) {
+    // Sanitiza antes de medir: widthOfTextAtSize lança erro com
+    // caractere fora do WinAnsi (emoji, CJK…), igual ao drawText.
+    const run = { ...rawRun, text: pdfSafeText(rawRun.text) };
     const font = pickFont(fonts, run);
     for (const segment of run.text.split('\n')) {
       const words = segment.split(/(\s+)/).filter(Boolean);
@@ -649,7 +652,7 @@ async function renderPdf(
         color: rgb(0.85, 0.64, 0.25),
       });
       page.drawText(pdfSafeText(project.author), {
-        x: PAGE_W / 2 - fonts.regular.widthOfTextAtSize(project.author, 14) / 2,
+        x: PAGE_W / 2 - fonts.regular.widthOfTextAtSize(pdfSafeText(project.author), 14) / 2,
         y: 90, size: 14, font: fonts.regular, color: rgb(0.95, 0.93, 0.88),
       });
     }

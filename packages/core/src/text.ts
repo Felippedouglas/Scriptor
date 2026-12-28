@@ -1,3 +1,4 @@
+import JSZip from 'jszip';
 import type { BookNode, Project } from './types';
 import { tocHtml } from './pages';
 import { createProject, uid } from './types';
@@ -268,10 +269,10 @@ export function projectFromManuscript(name: string, text: string): Project {
   let paragraphs: string[] = [];
 
   const flush = () => {
-    if (scene) {
-      scene.content = paragraphs.length
-        ? paragraphs.map((para) => `<p>${escapeHtml(para)}</p>`).join('')
-        : '<p></p>';
+    // Só grava se há parágrafos novos: flush repetido (título ### após
+    // texto) apagava o conteúdo já gravado da cena anterior.
+    if (scene && paragraphs.length) {
+      scene.content = paragraphs.map((para) => `<p>${escapeHtml(para)}</p>`).join('');
     }
     paragraphs = [];
   };
@@ -319,6 +320,96 @@ export function projectFromManuscript(name: string, text: string): Project {
     } else if (line) {
       ensureScene();
       paragraphs.push(line.replace(/^>\s?/, ''));
+    }
+  }
+  flush();
+  if (nodes.length === 0) ensureScene();
+  return { ...project, nodes };
+}
+
+/**
+ * Importa um manuscrito DOCX (Word e compatíveis): estilos de título
+ * (Heading 1/2 ou Título 1/2) viram capítulos, Heading 3 vira cena;
+ * negrito e itálico dos trechos são preservados. Sem títulos, o texto
+ * entra em um capítulo com uma cena, como no TXT/Markdown.
+ */
+export async function projectFromDocx(name: string, data: ArrayBuffer): Promise<Project> {
+  let xml: string;
+  try {
+    const zip = await JSZip.loadAsync(data);
+    const doc = zip.file('word/document.xml');
+    if (!doc) throw new Error('sem documento');
+    xml = await doc.async('string');
+  } catch {
+    throw new Error('Arquivo inválido: não é um DOCX válido.');
+  }
+  const project = createProject(name.trim() || 'Sem título');
+  const nodes: BookNode[] = [];
+  let chapter: BookNode | null = null;
+  let scene: BookNode | null = null;
+  let paragraphs: string[] = [];
+  const flush = () => {
+    if (scene && paragraphs.length) scene.content = paragraphs.join('');
+    paragraphs = [];
+  };
+  const ensureScene = () => {
+    if (!chapter) {
+      chapter = {
+        id: uid(), parentId: null, type: 'chapter', title: 'Capítulo 1',
+        content: '', status: 'rascunho', order: nodes.filter((n) => !n.parentId).length,
+      };
+      nodes.push(chapter);
+    }
+    if (!scene) {
+      scene = {
+        id: uid(), parentId: chapter.id, type: 'scene', title: 'Cena 1',
+        content: '<p></p>', status: 'rascunho',
+        order: nodes.filter((n) => n.parentId === chapter!.id).length,
+      };
+      nodes.push(scene);
+    }
+  };
+  const runHtml = (runXml: string): string => {
+    const bold = /<w:b(?:\s[^>]*)?\/?>/.test(runXml) && !/<w:b\s+w:val="(?:false|0)"/.test(runXml);
+    const italic = /<w:i(?:\s[^>]*)?\/?>/.test(runXml) && !/<w:i\s+w:val="(?:false|0)"/.test(runXml);
+    let text = '';
+    for (const m of runXml.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\s*\/?>|<w:br\s*\/?>/g)) {
+      text += m[1] !== undefined ? decodeEntities(m[1]) : ' ';
+    }
+    if (!text) return '';
+    let html = escapeHtml(text);
+    if (italic) html = `<em>${html}</em>`;
+    if (bold) html = `<strong>${html}</strong>`;
+    return html;
+  };
+  for (const paraMatch of xml.matchAll(/<w:p(?:\s[^>]*)?>([\s\S]*?)<\/w:p>/g)) {
+    const para = paraMatch[1];
+    const style = /<w:pStyle\s+w:val="([^"]+)"/.exec(para)?.[1] ?? '';
+    const runs = [...para.matchAll(/<w:r(?:\s[^>]*)?>([\s\S]*?)<\/w:r>/g)]
+      .map((m) => runHtml(m[1])).join('');
+    const plain = htmlToText(runs).trim();
+    const heading = /^(?:heading|t[ií]tulo)\s*([123])$/i.exec(style.replace(/([a-z])([0-9])/i, '$1 $2'));
+    if (heading && plain) {
+      flush();
+      if (heading[1] === '3') {
+        ensureScene();
+        scene = {
+          id: uid(), parentId: chapter!.id, type: 'scene', title: plain,
+          content: '<p></p>', status: 'rascunho',
+          order: nodes.filter((n) => n.parentId === chapter!.id).length,
+        };
+        nodes.push(scene);
+      } else {
+        chapter = {
+          id: uid(), parentId: null, type: 'chapter', title: plain,
+          content: '', status: 'rascunho', order: nodes.filter((n) => !n.parentId).length,
+        };
+        nodes.push(chapter);
+        scene = null;
+      }
+    } else if (plain) {
+      ensureScene();
+      paragraphs.push(`<p>${runs}</p>`);
     }
   }
   flush();

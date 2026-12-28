@@ -64,9 +64,15 @@ export async function blobToBase64(blob: Blob): Promise<string> {
   return btoa(binary);
 }
 
+/** MIME sem parâmetros ("text/plain;charset=utf-8" → "text/plain"):
+ *  MediaStore e Intent do Android não aceitam o parâmetro charset. */
+export function normalizeMimeType(type: string): string {
+  return (type.split(';')[0].trim().toLowerCase()) || 'application/octet-stream';
+}
+
 /** Salva o arquivo exportado em local encontrável e devolve como agir depois. */
 export async function saveExportedFile(filename: string, blob: Blob): Promise<ExportedFile> {
-  const mimeType = blob.type || 'application/octet-stream';
+  const mimeType = normalizeMimeType(blob.type);
   const plugin = nativePlugin();
   if (plugin) {
     const saved = await plugin.saveExport({

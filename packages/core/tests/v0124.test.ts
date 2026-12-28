@@ -13,8 +13,8 @@ const rust = readFileSync(new URL(
 
 // Felipe, 2026-12-23: difícil encontrar o arquivo exportado no aparelho;
 // botão "Abrir pasta do arquivo"; seletor de importação só aceitava .json.
-describe('0.12.6 — exportação encontrável', () => {
-  it('versão 0.12.6', () => { expect(APP_VERSION).toBe('0.12.6'); });
+describe('0.12.7 — exportação encontrável', () => {
+  it('versão 0.12.7', () => { expect(APP_VERSION).toBe('0.12.7'); });
 
   it('Android salva em Downloads (MediaStore), não no cache', () => {
     expect(plugin).toContain('MediaStore.Downloads');
